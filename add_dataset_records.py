@@ -189,6 +189,20 @@ def _access_fields(record, meta_obj):
     return out
 
 
+def _version_from_record(record, doi):
+    """The dataset's version, or "" when the source doesn't give one.
+
+    Never defaults to "1": a missing version usually means the DOI points to the
+    latest version (e.g. Figshare's DOI without a version), so "1" would be wrong.
+    Falls back to a version suffix on the DOI, like Figshare's ".v2".
+    """
+    version = record.get("version")
+    if version not in (None, ""):
+        return str(version)
+    match = re.search(r"\.v(\d+)$", doi or "", re.IGNORECASE)
+    return match.group(1) if match else ""
+
+
 def _build_record_from_result(record, source):
     """Build a portal-schema dataset record from a classifier result entry."""
     title = _clean_html(record.get("title", "No title available"))
@@ -206,6 +220,7 @@ def _build_record_from_result(record, source):
             md(_clean_html(description)) if "<" in description else description
         )
     doi = record.get("doi", "")
+    version = _version_from_record(record, doi)
     url = record.get("url", "")
     keywords = record.get("keywords", [])
     if isinstance(keywords, str):
@@ -395,7 +410,7 @@ def _build_record_from_result(record, source):
         "doi": doi,
         "title": title,
         "description": description,
-        "versionTitle": record.get("version", "1"),
+        "versionTitle": version,
         "studyTitle": "",
         "publishedMetadata": {
             "studyDescription": {},
@@ -407,7 +422,7 @@ def _build_record_from_result(record, source):
                     "identifierType": "DOI",
                 },
                 "title": [{"titleValue": title}],
-                "version": record.get("version", "1"),
+                "version": version,
                 "creator": creators,
                 "publicationYear": publication_year,
                 "date": (
@@ -572,7 +587,7 @@ def add_dataset_records_to_database():
             "publishedMetadata": record["publishedMetadata"],
             "studyTitle": record.get("studyTitle") or "",
             "updated": str(record["created"]),
-            "versionTitle": str(record.get("versionTitle") or "1"),
+            "versionTitle": str(record.get("versionTitle") or ""),
             "PublishedDatasetRegistrationDetails": record[
                 "PublishedDatasetRegistrationDetails"
             ],
