@@ -65,6 +65,15 @@ confidence ≥ `--download-threshold` (default 0.80). They land in
 `data/downloads/{source}/{source_id}/` alongside a per-record `manifest.json`.
 See [docs/downloading.md](docs/downloading.md).
 
+### Letting the image classifier overrule the text label (opt-in)
+
+Some records hold eye images but describe them poorly, so the text classifier
+labels them NEGATIVE. A list of records the image classifier found eye images
+in can be given with `--image-positives list.csv`, or with
+`ENVISION_IMAGE_POSITIVES=list.csv` in `.env`. Records on the list are then
+labelled EYE_IMAGING. Without a list nothing changes.
+See [docs/image_positive_override.md](docs/image_positive_override.md).
+
 ### Turning downloads into training-ready trees
 
 That's a separate tool — [envision-eye-actionable](https://github.com/EyeACT/envision-eye-actionable).

@@ -23,6 +23,7 @@ def run_pipeline(
     source: str,
     results_dir: str | Path | None = None,
     addf_output_dir: str | Path | None = None,
+    image_positives=None,
     **kwargs,
 ):
     """Classify records and save results.
@@ -32,6 +33,10 @@ def run_pipeline(
         source: Source name for output filenames.
         results_dir: Output directory. Defaults to ./results.
         addf_output_dir: Optional ADDF export directory.
+        image_positives: Optional overrides.ImagePositives. Records on that
+            list are labelled EYE_IMAGING whatever the text classifier said.
+            When None (the default) the results are exactly the text
+            classifier's.
     """
     BASE_DIR = Path(__file__).resolve().parent.parent
     results_dir = Path(results_dir) if results_dir else BASE_DIR / "results"
@@ -58,7 +63,9 @@ def run_pipeline(
     classifications = classifier.classify_batch(texts, batch_size=16)
 
     # ── Build + save results ─────────────────────────────────────────
-    all_results, addf_records = _build_results(metadata_records, classifications)
+    all_results, addf_records = _build_results(
+        metadata_records, classifications, image_positives
+    )
     _save_results(all_results, source, results_dir)
     _print_summary(all_results)
 
@@ -77,8 +84,15 @@ def _load_classifier():
     return EyeImagingClassifier()
 
 
-def _build_results(metadata_records, classifications):
-    """Pair metadata with classification results."""
+def _build_results(metadata_records, classifications, image_positives=None):
+    """Pair metadata with classification results.
+
+    With an image-positive list, a record on the list is labelled
+    EYE_IMAGING. Its row then carries ``text_label`` (what the text
+    classifier said) and ``label_source``; confidence and the two
+    probabilities stay the text classifier's. Without a list no field is
+    added and no label changes.
+    """
     all_results = []
     addf_records = []
 
@@ -120,8 +134,22 @@ def _build_results(metadata_records, classifications):
             "external_links": meta.external_links[:10],
             "related_dois": _related_dois(meta),
         }
+        if image_positives is not None:
+            on_list = image_positives.match(
+                meta.source, meta.source_id, meta.doi, meta.url
+            )
+            result["text_label"] = cls["label"]
+            result["label_source"] = "text_classifier"
+            if on_list and cls["label"] == "EYE_IMAGING":
+                image_positives.already_positive += 1
+            elif on_list:
+                result["label"] = "EYE_IMAGING"
+                result["label_source"] = "image_classifier"
+                image_positives.relabelled += 1
+                cls = {**cls, "label": "EYE_IMAGING"}
+
         all_results.append(result)
-        if cls["label"] == "EYE_IMAGING":
+        if result["label"] == "EYE_IMAGING":
             addf_records.append((meta, cls))
 
     return all_results, addf_records
@@ -186,6 +214,17 @@ def _print_summary(all_results):
     neg = [r for r in all_results if r["label"] == "NEGATIVE"]
 
     print(f"\n  EYE_IMAGING: {len(eye):,}  |  NEGATIVE: {len(neg):,}", flush=True)
+
+    # Records labelled by the image-positive list keep the text classifier's
+    # confidence (in NEGATIVE), so they are counted apart from the bands below.
+    overridden = [r for r in eye if r.get("label_source") == "image_classifier"]
+    if overridden:
+        print(
+            f"  Of these, {len(overridden):,} are on the image-positive list "
+            f"(text classifier said NEGATIVE)",
+            flush=True,
+        )
+        eye = [r for r in eye if r.get("label_source") != "image_classifier"]
 
     if eye:
         high = sum(1 for r in eye if r["confidence"] >= 0.95)
