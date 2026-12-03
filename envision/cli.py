@@ -407,9 +407,55 @@ def pipeline_cli():
         "--download-dir",
         help="Base dir for downloaded files (default: ./data/downloads)",
     )
+    parser.add_argument(
+        "--image-positives",
+        metavar="FILE",
+        help="CSV of records an image classifier found eye images in. Records "
+        "on it are labelled EYE_IMAGING whatever the text classifier said. "
+        "Off unless given here or as ENVISION_IMAGE_POSITIVES. "
+        "See docs/image_positive_override.md.",
+    )
 
     args = parser.parse_args()
     _run_pipeline(args)
+
+
+def _results_dir(args):
+    """Where run_pipeline writes: --results-dir, else its own default."""
+    from .pipeline import default_results_dir
+
+    return Path(args.results_dir) if args.results_dir else default_results_dir()
+
+
+def _report_image_positives(image_positives, args):
+    """Print what the image-positive list changed and save the detail."""
+    from .overrides import write_report
+
+    report = image_positives.report()
+    report["sources_run"] = ALL_SOURCES if args.source == "all" else [args.source]
+    print(f"\n{'#'*70}", flush=True)
+    print("# IMAGE-POSITIVE OVERRIDE", flush=True)
+    print(f"{'#'*70}", flush=True)
+    print(f"  On the list:                   {report['records_on_list']:,}", flush=True)
+    print(f"  Found in the scraped records:  {report['matched_in_scrape']:,}", flush=True)
+    print(
+        f"  NEGATIVE -> EYE_IMAGING:       "
+        f"{report['relabelled_negative_to_eye_imaging']:,}",
+        flush=True,
+    )
+    print(
+        f"  Already EYE_IMAGING by text:   {report['already_eye_imaging_by_text']:,}",
+        flush=True,
+    )
+    print(f"  Not in the scraped records:    {len(report['not_in_scrape']):,}", flush=True)
+    if report["rows_skipped_no_identifier"]:
+        print(
+            f"  List rows with no identifier:  "
+            f"{report['rows_skipped_no_identifier']:,} (not used)",
+            flush=True,
+        )
+    out = write_report(_results_dir(args), report)
+    print(f"  Detail -> {out}", flush=True)
 
 
 def _run_pipeline(args):
@@ -419,6 +465,25 @@ def _run_pipeline(args):
 
     sources = ALL_SOURCES if args.source == "all" else [args.source]
     data_dir = Path.cwd() / "data"
+
+    # Opt-in: off unless --image-positives or ENVISION_IMAGE_POSITIVES is set.
+    image_positives = None
+    if not args.scrape_only:
+        from .overrides import from_args_or_env, retire_old_report
+
+        image_positives = from_args_or_env(getattr(args, "image_positives", None))
+        # A report left by an earlier run must not describe this run's results.
+        replaced = retire_old_report(
+            _results_dir(args), image_positives is not None, sources
+        )
+        if replaced is not None:
+            print(f"Image-positive override OFF: noted in {replaced}", flush=True)
+        if image_positives is not None:
+            print(
+                f"Image-positive override ON: {len(image_positives):,} records "
+                f"from {image_positives.path}",
+                flush=True,
+            )
 
     for source in sources:
         print(f"\n{'#'*70}", flush=True)
@@ -455,6 +520,7 @@ def _run_pipeline(args):
                 source=source,
                 results_dir=args.results_dir,
                 addf_output_dir=args.addf_output,
+                image_positives=image_positives,
             )
 
             # ── Step 3: Download (optional, gated by classification) ────
@@ -491,6 +557,9 @@ def _run_pipeline(args):
             sys.stdout.flush()
             sys.stderr.flush()
             continue
+
+    if image_positives is not None:
+        _report_image_positives(image_positives, args)
 
     # Cross-source dedup
     if args.dedup and args.source == "all" and not args.scrape_only:
