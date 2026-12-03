@@ -1,10 +1,15 @@
 """
 ENVISION Discovery: OSF Scraper
 
-Searches Open Science Framework for eye imaging datasets using the
-/v2/search/ endpoint (full-text search across titles, descriptions, tags).
+Searches Open Science Framework for eye imaging datasets.
 
-API docs: https://developer.osf.io/
+OSF search runs on SHARE (https://share.osf.io/trove/index-card-search), the
+index behind the search page on osf.io. The old api.osf.io/v2/search/
+endpoint returns 404 since late 2026. SHARE gives the ids of matching
+projects and registrations; each new one is then read from the OSF API
+(/v2/nodes/<id>/ or /v2/registrations/<id>/), which also lists its files.
+
+API docs: https://developer.osf.io/ and https://share.osf.io/trove/docs
 Rate limits: Unauthenticated 100 req/hr. Authenticated (token) 10,000 req/day.
 
 Set OSF_TOKEN env var for higher rate limits:
@@ -34,6 +39,16 @@ from ..utils import request_with_backoff, ArchiveInspector
 logger = logging.getLogger(__name__)
 
 API_BASE = "https://api.osf.io/v2"
+SEARCH_URL = "https://share.osf.io/trove/index-card-search"
+
+# SHARE resource type -> OSF API collection. Preprints, files and users are
+# not searched, as before.
+SEARCH_TYPES = {
+    "Project": "nodes",
+    "ProjectComponent": "nodes",
+    "Registration": "registrations",
+    "RegistrationComponent": "registrations",
+}
 
 
 class OSFScraper:
@@ -66,6 +81,7 @@ class OSFScraper:
 
         self._request_count = 0
         self._window_start = time.time()
+        self._failed_searches = 0
 
         self.metadata_dir = (Path(output_dir) if output_dir else Path.cwd() / "data") / "metadata" / "osf"
         self.metadata_dir.mkdir(parents=True, exist_ok=True)
@@ -104,48 +120,90 @@ class OSFScraper:
         query: str,
         max_results: int = 50,
     ) -> list[DatasetMetadata]:
-        """Search OSF using the full-text search endpoint."""
+        """Search OSF projects and registrations by full text (SHARE index)."""
         results = []
-        url = f"{API_BASE}/search/"
+        url = SEARCH_URL
         params = {
-            "q": query,
+            "cardSearchText": query,
+            "cardSearchFilter[resourceType]": ",".join(SEARCH_TYPES),
             "page[size]": 25,
         }
+        first_page = True
 
         while url and len(results) < max_results:
             resp = self._request("get", url, params=params)
             if resp is None:
+                if first_page:
+                    self._failed_searches += 1
+                break
+            first_page = False
+
+            try:
+                data = resp.json()
+            except ValueError:
+                logger.warning(f"  OSF search: response for '{query}' is not JSON")
+                self._failed_searches += 1
+                break
+            cards = data.get("data") or []
+            if not cards:
                 break
 
-            data = resp.json()
-            items = data.get("data", [])
-            if not items:
-                break
-
-            for item in items:
-                if item is None:
-                    continue
-                item_id = item.get("id", "")
-                item_type = item.get("type", "")
-
+            for card in cards:
+                item_id, item_type = self._card_id_and_type(card)
                 if not item_id or item_id in self.seen_ids:
                     continue
                 self.seen_ids.add(item_id)
 
-                # Only process nodes and registrations (not users, files, etc.)
-                if item_type not in ("nodes", "registrations"):
+                # Only projects and registrations (not preprints, files, users)
+                if item_type is None:
                     continue
 
+                item = self._get_item(item_id, item_type)
+                if item is None:
+                    continue
                 meta = self._item_to_metadata(item)
                 if meta:
                     meta.save(self.metadata_dir)
                     results.append(meta)
 
-            # Pagination — use next link
-            url = data.get("links", {}).get("next")
-            params = {}  # next URL has params embedded
+            # Pagination: the next link carries the query and a cursor
+            url = (data.get("links") or {}).get("next")
+            params = {}
 
         return results
+
+    @staticmethod
+    def _card_id_and_type(card) -> tuple[str, Optional[str]]:
+        """OSF id and API collection ("nodes" / "registrations") of one
+        SHARE search result. The collection is None for other resource types."""
+        if not isinstance(card, dict):
+            return "", None
+        iri = str(card.get("@id") or "")
+        m = re.match(r"^https?://osf\.io/([a-z0-9]+)/?$", iri, flags=re.I)
+        if not m:
+            return "", None
+        item_type = None
+        for rt in card.get("resourceType") or []:
+            name = rt.get("@id") if isinstance(rt, dict) else rt
+            if name in SEARCH_TYPES:
+                item_type = SEARCH_TYPES[name]
+                break
+        return m.group(1).lower(), item_type
+
+    def _get_item(self, item_id: str, item_type: str) -> dict | None:
+        """Read one project or registration from the OSF API. The result has
+        the shape the old search endpoint returned (id, type, attributes)."""
+        resp = self._request("get", f"{API_BASE}/{item_type}/{item_id}/")
+        if resp is None:
+            return None
+        try:
+            item = resp.json().get("data")
+        except ValueError:
+            return None
+        if not isinstance(item, dict) or not item.get("id"):
+            return None
+        item.setdefault("type", item_type)
+        return item
 
     def scrape(
         self,
@@ -157,11 +215,21 @@ class OSFScraper:
             search_terms = SEARCH_TERMS
 
         all_results = []
+        self._failed_searches = 0
         for i, term in enumerate(search_terms, 1):
             logger.info(f"[{i}/{len(search_terms)}] OSF: '{term}'")
             results = self.search(term, max_results=max_per_query)
             all_results.extend(results)
             logger.info(f"  Found {len(results)} (total: {len(all_results)})")
+        if self._failed_searches:
+            # A dead endpoint used to look like "no new records". Say so.
+            level = logging.ERROR if self._failed_searches == len(search_terms) else logging.WARNING
+            logger.log(
+                level,
+                f"OSF: search failed for {self._failed_searches} of "
+                f"{len(search_terms)} terms ({SEARCH_URL}). Records already on "
+                f"disk are kept.",
+            )
         return all_results
 
     def _get_files(self, item_id: str, item_type: str) -> list[dict]:

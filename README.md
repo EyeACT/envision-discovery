@@ -98,7 +98,7 @@ All 7 scrapers follow the same pattern:
 | **Kaggle**   | REST                 | 1s/req               | ZIP, TAR            | Requires `KAGGLE_API_TOKEN`                 |
 | **Dryad**    | REST                 | 1.5s/req             | ZIP, TAR            | Small corpus                                |
 | **NEI**      | NIH RePORTER (POST)  | 1.5s/req             | N/A (grants)        | **Disabled** in the CLI (grants, not datasets) |
-| **OSF**      | REST v2 search       | 2s/req               | ZIP, TAR            | Set `OSF_TOKEN` in `.env` for higher limits |
+| **OSF**      | SHARE search + REST v2 | 2s/req             | ZIP, TAR            | Set `OSF_TOKEN` in `.env` for higher limits |
 
 ### Output
 
