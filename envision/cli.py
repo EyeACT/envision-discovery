@@ -408,8 +408,17 @@ def pipeline_cli():
     _run_pipeline(args)
 
 
+def _results_dir(args):
+    """Where run_pipeline writes: --results-dir, else its own default."""
+    from .pipeline import default_results_dir
+
+    return Path(args.results_dir) if args.results_dir else default_results_dir()
+
+
 def _report_image_positives(image_positives, args):
     """Print what the image-positive list changed and save the detail."""
+    from .overrides import write_report
+
     report = image_positives.report()
     report["sources_run"] = ALL_SOURCES if args.source == "all" else [args.source]
     print(f"\n{'#'*70}", flush=True)
@@ -427,11 +436,13 @@ def _report_image_positives(image_positives, args):
         flush=True,
     )
     print(f"  Not in the scraped records:    {len(report['not_in_scrape']):,}", flush=True)
-    results_dir = Path(args.results_dir) if args.results_dir else Path.cwd() / "results"
-    results_dir.mkdir(exist_ok=True, parents=True)
-    out = results_dir / "image_positive_override.json"
-    with open(out, "w") as f:
-        json.dump(report, f, indent=2)
+    if report["rows_skipped_no_identifier"]:
+        print(
+            f"  List rows with no identifier:  "
+            f"{report['rows_skipped_no_identifier']:,} (not used)",
+            flush=True,
+        )
+    out = write_report(_results_dir(args), report)
     print(f"  Detail -> {out}", flush=True)
 
 
@@ -446,9 +457,15 @@ def _run_pipeline(args):
     # Opt-in: off unless --image-positives or ENVISION_IMAGE_POSITIVES is set.
     image_positives = None
     if not args.scrape_only:
-        from .overrides import from_args_or_env
+        from .overrides import from_args_or_env, retire_old_report
 
         image_positives = from_args_or_env(getattr(args, "image_positives", None))
+        # A report left by an earlier run must not describe this run's results.
+        replaced = retire_old_report(
+            _results_dir(args), image_positives is not None, sources
+        )
+        if replaced is not None:
+            print(f"Image-positive override OFF: noted in {replaced}", flush=True)
         if image_positives is not None:
             print(
                 f"Image-positive override ON: {len(image_positives):,} records "

@@ -18,6 +18,12 @@ from envision_classifier import EyeImagingClassifier
 from .metadata import DatasetMetadata
 
 
+def default_results_dir() -> Path:
+    """Where results go when no directory is given: results/ next to the
+    package, wherever the command is run from."""
+    return Path(__file__).resolve().parent.parent / "results"
+
+
 def run_pipeline(
     metadata_records: list[DatasetMetadata],
     source: str,
@@ -38,8 +44,7 @@ def run_pipeline(
             When None (the default) the results are exactly the text
             classifier's.
     """
-    BASE_DIR = Path(__file__).resolve().parent.parent
-    results_dir = Path(results_dir) if results_dir else BASE_DIR / "results"
+    results_dir = Path(results_dir) if results_dir else default_results_dir()
 
     print(f"\n{'='*70}", flush=True)
     print(f"Classifying {len(metadata_records):,} {source} records", flush=True)
@@ -63,10 +68,16 @@ def run_pipeline(
     classifications = classifier.classify_batch(texts, batch_size=16)
 
     # ── Build + save results ─────────────────────────────────────────
+    if image_positives is not None:
+        # nothing left over from a source that failed before it was saved
+        image_positives.rollback()
     all_results, addf_records = _build_results(
         metadata_records, classifications, image_positives
     )
     _save_results(all_results, source, results_dir)
+    if image_positives is not None:
+        # the rows are on disk, so the override counts for this source hold
+        image_positives.commit()
     _print_summary(all_results)
 
     if addf_output_dir and addf_records:
@@ -92,6 +103,9 @@ def _build_results(metadata_records, classifications, image_positives=None):
     classifier said) and ``label_source``; confidence and the two
     probabilities stay the text classifier's. Without a list no field is
     added and no label changes.
+
+    What matched is only staged on the list here. The caller commits it
+    once the rows are saved.
     """
     all_results = []
     addf_records = []
@@ -135,18 +149,18 @@ def _build_results(metadata_records, classifications, image_positives=None):
             "related_dois": _related_dois(meta),
         }
         if image_positives is not None:
-            on_list = image_positives.match(
+            on_list = image_positives.find(
                 meta.source, meta.source_id, meta.doi, meta.url
             )
             result["text_label"] = cls["label"]
             result["label_source"] = "text_classifier"
-            if on_list and cls["label"] == "EYE_IMAGING":
-                image_positives.already_positive += 1
-            elif on_list:
-                result["label"] = "EYE_IMAGING"
-                result["label_source"] = "image_classifier"
-                image_positives.relabelled += 1
-                cls = {**cls, "label": "EYE_IMAGING"}
+            if on_list:
+                relabel = cls["label"] != "EYE_IMAGING"
+                image_positives.stage(on_list, relabelled=relabel)
+                if relabel:
+                    result["label"] = "EYE_IMAGING"
+                    result["label_source"] = "image_classifier"
+                    cls = {**cls, "label": "EYE_IMAGING"}
 
         all_results.append(result)
         if result["label"] == "EYE_IMAGING":
