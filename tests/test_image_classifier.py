@@ -114,6 +114,64 @@ def test_load_scan_keeps_last_finished_row(tmp_path):
     assert rows["1"]["status"] == "ok" and "2" not in rows
 
 
+def test_unfinished_scan_keeps_text_label(tmp_path):
+    rows = _rows(n_text_eye=("1", "2"), ids=("1", "2"))
+    _results(tmp_path, "zenodo", rows)
+    scan = {"1": _scan_row("1", "error"), "2": _scan_row("2", "skipped_size")}
+    ic.merge("zenodo", tmp_path, scan, "image")
+    out = {r["source_id"]: r for r in _load(tmp_path, "zenodo_all_results.json")}
+    assert out["1"]["label"] == "EYE_IMAGING" and out["2"]["label"] == "EYE_IMAGING"
+    assert out["1"]["image_label"] == "UNKNOWN" and "image_modalities" not in out["1"]
+
+
+def test_finished_negative_scan_sends_empty_modalities(tmp_path):
+    _results(tmp_path, "zenodo", _rows(n_text_eye=("2",)))
+    ic.merge("zenodo", tmp_path, _scan(tmp_path), "either")
+    out = {r["source_id"]: r for r in _load(tmp_path, "zenodo_all_results.json")}
+    assert out["2"]["image_modalities"] == []      # clears an earlier scan's rows on the portal
+    assert "image_modalities" not in out["4"]       # not scanned: portal keeps what it has
+
+
+def test_image_positive_list_survives_the_image_step(tmp_path):
+    rows = _rows(ids=("2",))
+    rows[0].update(label="EYE_IMAGING", text_label="NEGATIVE", image_positive_list=True)
+    _results(tmp_path, "zenodo", rows)
+    ic.merge("zenodo", tmp_path, {"2": _scan_row("2", "no_eye_images")}, "image")
+    out = _load(tmp_path, "zenodo_all_results.json")[0]
+    assert out["label"] == "EYE_IMAGING" and out["label_source"] == "image_positive_list"
+
+
+def test_changed_records_are_scanned_again(tmp_path):
+    out = tmp_path / "scan"
+    out.mkdir()
+    rows = [{"source_id": "1", "file_count": 2, "size_mb": 1, "file_names": ["a.png", "b.png"]},
+            {"source_id": "2", "file_count": 1, "size_mb": 1, "file_names": ["c.png"]}]
+    (out / "survey_results.jsonl").write_text(
+        "\n".join(json.dumps(r) for r in [{"record_id": "1", "status": "ok"}, {"record_id": "2", "status": "ok"}])
+        + "\n", encoding="utf-8")
+    ic.save_fingerprints(out, rows, "zenodo", {"1": {}, "2": {}})
+    rows[1]["file_names"] = ["c.png", "d.png"]
+    assert ic.forget_changed(out, rows, "zenodo") == ["2"]
+    assert set(ic.load_scan(out / "survey_results.jsonl")) == {"1"}
+
+
+def test_scan_output_is_kept_per_model(tmp_path):
+    a, b = tmp_path / "a.onnx", tmp_path / "b.onnx"
+    for m, sha in ((a, "aaaa" * 16), (b, "bbbb" * 16)):
+        m.write_bytes(b"x")
+        m.with_suffix(".json").write_text(json.dumps({"onnx_sha256": sha}), encoding="utf-8")
+    assert ic.scan_dir(tmp_path, "zenodo", a) != ic.scan_dir(tmp_path, "zenodo", b)
+
+
+def test_lock_refuses_a_second_run(tmp_path):
+    with ic.source_lock(tmp_path):
+        with pytest.raises(ic.ImageClassifierError):
+            with ic.source_lock(tmp_path):
+                pass
+    with ic.source_lock(tmp_path):      # released
+        pass
+
+
 def test_run_scan_needs_model_and_sidecar(tmp_path):
     m = tmp_path / "m.onnx"
     m.write_bytes(b"x")
@@ -150,4 +208,28 @@ def test_portal_payload_sends_modalities_only_when_found(tmp_path, monkeypatch):
     monkeypatch.setattr(adr.requests, "post", lambda url, headers, json, timeout: sent.append(json) or Ok())
     adr.add_dataset_records_to_database()
     assert sent[0]["modalities"] == mods
-    assert "modalities" not in sent[1] and "modalities" not in sent[2]
+    assert "modalities" not in sent[1]          # no finished scan: portal keeps its rows
+    assert sent[2]["modalities"] == []          # finished scan, no eye images: clears them
+
+
+def test_cli_text_only_source_needs_no_model(monkeypatch):
+    from envision import cli
+
+    seen = {}
+    monkeypatch.delenv("ENVISION_IMAGE_MODEL", raising=False)
+    monkeypatch.setattr(cli, "_run_pipeline", lambda args: seen.setdefault("ran", args.source))
+    monkeypatch.setattr("sys.argv", ["envision", "--source", "osf", "--image-classifier", "--skip-scrape"])
+    cli.pipeline_cli()
+    assert seen["ran"] == "osf"
+    monkeypatch.setattr("sys.argv", ["envision", "--source", "zenodo", "--image-classifier", "--skip-scrape"])
+    with pytest.raises(SystemExit):
+        cli.pipeline_cli()
+
+
+def test_download_gate_takes_image_positives():
+    import inspect
+
+    from envision import downloader
+
+    src = inspect.getsource(downloader.run_download)
+    assert 'r.get("image_label") == "EYE_IMAGING"' in src

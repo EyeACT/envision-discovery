@@ -39,7 +39,8 @@ dependencies = [
 # Optional image classifier step (--image-classifier): the modality CNN and its
 # file scanner from envision-eye-actionable.
 image = [
-    "envision-eye-actionable[survey] @ git+https://github.com/EyeACT/envision-eye-actionable.git",
+    # pinned to a reviewed commit; bump on purpose
+    "envision-eye-actionable[survey] @ git+https://github.com/EyeACT/envision-eye-actionable.git@86d8bc6afb8fb0e04d18a39c7fb3ad925366de5b",
 ]
 dev = [
     "pytest>=7.0.0",

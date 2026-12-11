@@ -595,10 +595,11 @@ def add_dataset_records_to_database():
                 "PublishedDatasetRegistrationDetails"
             ],
         }
-        # Only when the image classifier found eye images in this record: the
-        # portal then replaces the dataset's modality rows. Without the field
-        # (not scanned, no eye images, or a scan that failed) it keeps them.
-        if record.get("modalities"):
+        # Only after a finished image scan: the portal then replaces the
+        # dataset's modality rows (with [] when the scan found no eye images,
+        # which clears counts from an earlier scan). Without the field (not
+        # scanned, or the scan did not finish) the portal keeps what it has.
+        if record.get("modalities") is not None:
             payload["modalities"] = record["modalities"]
 
         print(
