@@ -48,7 +48,16 @@ fi
 if [ "$STEP" = "all" ] || [ "$STEP" = "classify" ]; then
     echo ""
     echo "=== Classifying all repositories ==="
-    python3 -m envision --skip-scrape --results-dir ./results
+    # Optional image classifier (Zenodo and Figshare): set ENVISION_IMAGE_MODEL
+    # to the CNN's ONNX file (its .json sidecar next to it) and
+    # ENVISION_IMAGE_CLASSIFIER=1. ENVISION_NOMINATE: either (default), image or text.
+    if [ "${ENVISION_IMAGE_CLASSIFIER:-0}" = "1" ]; then
+        # the scanner, pinned to a reviewed commit in pyproject.toml
+        pip install -e ".[image]"
+        python3 -m envision --skip-scrape --results-dir ./results --image-classifier --nominate "${ENVISION_NOMINATE:-either}"
+    else
+        python3 -m envision --skip-scrape --results-dir ./results
+    fi
 fi
 
 # ── Post to portal ───────────────────────────────────────────────────

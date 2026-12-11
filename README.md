@@ -74,6 +74,15 @@ in can be given with `--image-positives list.csv`, or with
 labelled EYE_IMAGING. Without a list nothing changes.
 See [docs/image_positive_override.md](docs/image_positive_override.md).
 
+### Running the image classifier in the pipeline (opt-in)
+
+With `--image-classifier` the pipeline also runs the modality CNN over every
+scraped Zenodo and Figshare record. It looks at the image files themselves,
+adds what it found to the same result files (status, image counts, modalities)
+and sends the modality counts to the portal. `--nominate` picks the label:
+`either` (default), `image` or `text`. Other sources keep the text label.
+See [docs/image_classifier.md](docs/image_classifier.md).
+
 ### Turning downloads into training-ready trees
 
 That's a separate tool — [envision-eye-actionable](https://github.com/EyeACT/envision-eye-actionable).

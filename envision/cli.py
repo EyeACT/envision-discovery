@@ -415,8 +415,36 @@ def pipeline_cli():
         "Off unless given here or as ENVISION_IMAGE_POSITIVES. "
         "See docs/image_positive_override.md.",
     )
+    parser.add_argument(
+        "--image-classifier",
+        action="store_true",
+        help="Also run the image classifier (modality CNN from "
+        "envision-eye-actionable) over every scraped Zenodo and Figshare "
+        "record and merge what it finds into the results. Off by default. "
+        "See docs/image_classifier.md.",
+    )
+    parser.add_argument(
+        "--image-model",
+        metavar="ONNX",
+        help="The CNN's ONNX file (its .json sidecar must sit next to it). "
+        "Default: ENVISION_IMAGE_MODEL.",
+    )
+    parser.add_argument(
+        "--nominate",
+        choices=["either", "image", "text"],
+        default="either",
+        help="With --image-classifier, which classifier decides EYE_IMAGING "
+        "for scanned records: either (default), image or text.",
+    )
 
     args = parser.parse_args()
+    if args.image_classifier and not args.scrape_only:
+        from .image_classifier import SOURCES as IMAGE_SOURCES
+        from .image_classifier import model_path
+
+        selected = ALL_SOURCES if args.source == "all" else [args.source]
+        if set(selected) & set(IMAGE_SOURCES) and model_path(args.image_model) is None:
+            parser.error("--image-classifier needs --image-model or ENVISION_IMAGE_MODEL")
     _run_pipeline(args)
 
 
@@ -465,6 +493,7 @@ def _run_pipeline(args):
 
     sources = ALL_SOURCES if args.source == "all" else [args.source]
     data_dir = Path.cwd() / "data"
+    image_failures: list[str] = []
 
     # Opt-in: off unless --image-positives or ENVISION_IMAGE_POSITIVES is set.
     image_positives = None
@@ -515,13 +544,36 @@ def _run_pipeline(args):
 
             from .pipeline import run_pipeline
 
+            from .image_classifier import SOURCES as IMAGE_SOURCES
+
+            image_step = getattr(args, "image_classifier", False) and source in IMAGE_SOURCES
             run_pipeline(
                 metadata_records=records,
                 source=source,
                 results_dir=args.results_dir,
-                addf_output_dir=args.addf_output,
+                # with the image step the ADDF export waits for the final labels
+                addf_output_dir=None if image_step else args.addf_output,
                 image_positives=image_positives,
             )
+
+            # ── Step 2b: Image classifier (optional, Zenodo and Figshare) ──
+            if image_step:
+                from .image_classifier import ImageClassifierError, model_path
+                from .image_classifier import run as run_image_classifier
+
+                try:
+                    run_image_classifier(
+                        source,
+                        _results_dir(args),
+                        model_path(args.image_model),
+                        nominate=args.nominate,
+                    )
+                except ImageClassifierError as e:
+                    print(f"\n  ERROR [{source}] image classifier: {e}", flush=True)
+                    image_failures.append(source)
+                    continue
+                if args.addf_output:
+                    _export_addf_from_results(records, source, _results_dir(args), args.addf_output)
 
             # ── Step 3: Download (optional, gated by classification) ────
             if args.download:
@@ -574,3 +626,33 @@ def _run_pipeline(args):
             print(f"  Found {len(duplicates)} duplicate pairs", flush=True)
         except Exception as e:
             print(f"  Dedup failed: {e}", flush=True)
+
+    if image_failures:
+        # The text results are saved, but the run did not do what was asked:
+        # fail so automation.sh (set -e) stops before posting.
+        print(f"\nImage classifier failed for: {', '.join(image_failures)}", flush=True)
+        sys.exit(1)
+
+
+def _export_addf_from_results(records, source, results_dir, addf_output):
+    """ADDF export from the final labels (after the image classifier step)."""
+    from .addf_export import ADDFExporter
+
+    with open(Path(results_dir) / f"{source}_all_results.json", encoding="utf-8") as f:
+        rows = {str(r.get("source_id")): r for r in json.load(f)}
+    pairs = []
+    for meta in records:
+        r = rows.get(str(meta.source_id))
+        if r is None or r.get("label") != "EYE_IMAGING":
+            continue
+        cls = {
+            "label": "EYE_IMAGING",
+            "confidence": r.get("confidence", 0),
+            "probabilities": {
+                "EYE_IMAGING": r.get("prob_eye_imaging", 0),
+                "NEGATIVE": r.get("prob_negative", 0),
+            },
+        }
+        pairs.append((meta, cls))
+    paths = ADDFExporter.export_batch(pairs, Path(addf_output))
+    print(f"  ADDF export: {len(paths)} records → {addf_output}", flush=True)
