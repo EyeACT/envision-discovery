@@ -415,8 +415,34 @@ def pipeline_cli():
         "Off unless given here or as ENVISION_IMAGE_POSITIVES. "
         "See docs/image_positive_override.md.",
     )
+    parser.add_argument(
+        "--image-classifier",
+        action="store_true",
+        help="Also run the image classifier (modality CNN from "
+        "envision-eye-actionable) over every scraped Zenodo and Figshare "
+        "record and merge what it finds into the results. Off by default. "
+        "See docs/image_classifier.md.",
+    )
+    parser.add_argument(
+        "--image-model",
+        metavar="ONNX",
+        help="The CNN's ONNX file (its .json sidecar must sit next to it). "
+        "Default: ENVISION_IMAGE_MODEL.",
+    )
+    parser.add_argument(
+        "--nominate",
+        choices=["either", "image", "text"],
+        default="either",
+        help="With --image-classifier, which classifier decides EYE_IMAGING "
+        "for scanned records: either (default), image or text.",
+    )
 
     args = parser.parse_args()
+    if args.image_classifier and not args.scrape_only:
+        from .image_classifier import model_path
+
+        if model_path(args.image_model) is None:
+            parser.error("--image-classifier needs --image-model or ENVISION_IMAGE_MODEL")
     _run_pipeline(args)
 
 
@@ -522,6 +548,20 @@ def _run_pipeline(args):
                 addf_output_dir=args.addf_output,
                 image_positives=image_positives,
             )
+
+            # ── Step 2b: Image classifier (optional, Zenodo and Figshare) ──
+            if getattr(args, "image_classifier", False):
+                from .image_classifier import SOURCES as IMAGE_SOURCES
+                from .image_classifier import model_path
+                from .image_classifier import run as run_image_classifier
+
+                if source in IMAGE_SOURCES:
+                    run_image_classifier(
+                        source,
+                        _results_dir(args),
+                        model_path(args.image_model),
+                        nominate=args.nominate,
+                    )
 
             # ── Step 3: Download (optional, gated by classification) ────
             if args.download:

@@ -495,6 +495,7 @@ def _build_record_from_result(record, source):
             "labelingMethod": "",
             "validationInfo": "",
         },
+        "modalities": record.get("image_modalities"),
         "external": True,
         "externalUrl": url,
         "created": str(created_unix_timestamp),
@@ -594,6 +595,11 @@ def add_dataset_records_to_database():
                 "PublishedDatasetRegistrationDetails"
             ],
         }
+        # Only when the image classifier found eye images in this record: the
+        # portal then replaces the dataset's modality rows. Without the field
+        # (not scanned, no eye images, or a scan that failed) it keeps them.
+        if record.get("modalities"):
+            payload["modalities"] = record["modalities"]
 
         print(
             f"  Posting '{record['title'][:60]}'... for Date Created: {record['created']}"
