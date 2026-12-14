@@ -155,6 +155,8 @@ def _build_results(metadata_records, classifications, image_positives=None):
             result["text_label"] = cls["label"]
             result["label_source"] = "text_classifier"
             if on_list:
+                # kept so a later image classifier step cannot undo the list
+                result["image_positive_list"] = True
                 relabel = cls["label"] != "EYE_IMAGING"
                 image_positives.stage(on_list, relabelled=relabel)
                 if relabel:

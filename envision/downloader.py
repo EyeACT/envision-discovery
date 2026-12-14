@@ -161,10 +161,14 @@ def run_download(
     by_id = {str(m.source_id): m for m in metadata_records}
 
     # Select records that pass the gate
+    # The threshold is on the text classifier's probability. A record the
+    # image classifier found eye images in has passed a stronger check
+    # (images seen), so it is downloaded whatever its text probability.
     selected = [
         r for r in eye_imaging_results
         if r.get("label") == "EYE_IMAGING"
-        and r.get("prob_eye_imaging", r.get("confidence", 0)) >= confidence_threshold
+        and (r.get("image_label") == "EYE_IMAGING"
+             or r.get("prob_eye_imaging", r.get("confidence", 0)) >= confidence_threshold)
     ]
 
     print(f"\n  Download gate: {len(selected):,}/{len(eye_imaging_results):,} "
