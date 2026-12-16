@@ -14,6 +14,7 @@ from typing import Optional
 import requests
 
 from ..metadata import DatasetMetadata
+from ..metadata_clean import canonical_license
 from ..scraper import (
     EYE_IMAGING_EXTS,
     ARCHIVE_EXTS,
@@ -312,7 +313,7 @@ class KaggleScraper:
             })
 
         # License
-        license_name = dataset.get("licenseName")
+        license_name = canonical_license(dataset.get("licenseName"))
 
         # URL
         url = f"https://www.kaggle.com/datasets/{ref}"

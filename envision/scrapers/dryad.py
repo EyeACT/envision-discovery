@@ -13,6 +13,7 @@ from typing import Optional
 import requests
 
 from ..metadata import DatasetMetadata
+from ..metadata_clean import canonical_license
 from ..scraper import (
     EYE_IMAGING_EXTS,
     ARCHIVE_EXTS,
@@ -238,7 +239,7 @@ class DryadScraper:
             })
 
         # License
-        license_name = ds.get("license", "")
+        license_name = canonical_license(ds.get("license"))
 
         # Dates
         pub_date = ds.get("publicationDate", "")

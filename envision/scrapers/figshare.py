@@ -14,6 +14,7 @@ from typing import Optional
 import requests
 
 from ..metadata import DatasetMetadata
+from ..metadata_clean import canonical_license
 from ..scraper import (
     EYE_IMAGING_EXTS,
     ARCHIVE_EXTS,
@@ -282,8 +283,7 @@ class FigshareScraper:
         pub_year = pub_date[:4] if pub_date and len(pub_date) >= 4 else None
 
         # License
-        lic = detail.get("license", {})
-        license_name = lic.get("name") if isinstance(lic, dict) else str(lic) if lic else None
+        license_name = canonical_license(detail.get("license"))
 
         return DatasetMetadata(
             source="figshare",

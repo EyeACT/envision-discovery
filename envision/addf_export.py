@@ -14,6 +14,7 @@ import json
 from pathlib import Path
 
 from .metadata import DatasetMetadata
+from .metadata_clean import addf_rights, clean_creators, clean_keywords
 from .utils import CDS_ACCESS_TYPE, CDS_ACCESS_TYPE_DEFAULT
 
 SCHEMA_BASE = "https://schema.aireadi.org/v0.1.0"
@@ -185,11 +186,9 @@ class ADDFExporter:
 
         # Creator
         creator = []
-        for c in meta.creators:
-            entry = {"creatorName": c.get("creatorName", "")}
-            name_type = c.get("nameType")
-            if name_type:
-                entry["nameType"] = name_type
+        for entry in clean_creators(meta.creators):
+            if not entry.get("affiliation"):
+                entry.pop("affiliation", None)
             creator.append(entry)
         if not creator:
             creator = [{"creatorName": "Unknown", "nameType": "Personal"}]
@@ -214,7 +213,7 @@ class ADDFExporter:
         # Subject (keywords + MeSH terms for ophthalmic keywords)
         subject = []
         seen_subjects = set()
-        for kw in meta.keywords:
+        for kw in clean_keywords(meta.keywords):
             if kw and kw not in seen_subjects:
                 seen_subjects.add(kw)
                 entry = {"subjectValue": kw}
@@ -256,9 +255,7 @@ class ADDFExporter:
         access_type = CDS_ACCESS_TYPE.get(meta.access_type, CDS_ACCESS_TYPE_DEFAULT)
 
         # Rights
-        rights = []
-        if meta.license:
-            rights.append({"rightsName": meta.license})
+        rights = addf_rights(meta.license)
 
         # Size
         size = []

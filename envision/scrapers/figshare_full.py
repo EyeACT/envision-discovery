@@ -362,6 +362,8 @@ def to_record(a: dict, hit: dict) -> dict:
             link_only.append(item["download_url"])
     real = [f for f in files if not f["is_link_only"]]
     exts = Counter(_ext(f["name"] or "") for f in real)
+    from ..metadata_clean import canonical_license
+
     lic = a.get("license") or {}
     desc = _text(a.get("description") or "")
     tags = list(a.get("tags") or a.get("keywords") or [])
@@ -384,7 +386,7 @@ def to_record(a: dict, hit: dict) -> dict:
         "modified_date": a.get("modified_date"),
         "version": a.get("version"),
         "group_id": a.get("group_id"),
-        "license": lic.get("name") if isinstance(lic, dict) else (str(lic) if lic else None),
+        "license": canonical_license(lic),
         "license_url": lic.get("url") if isinstance(lic, dict) else None,
         "access_type": access_type(a),
         # Data access requests: confidential, metadata-only and

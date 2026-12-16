@@ -137,6 +137,7 @@ def zenodo_record_to_metadata(raw: dict, default_id: str = ""):
     zip_contents / zip_file_types and to img_count.
     """
     from .metadata import DatasetMetadata
+    from .metadata_clean import canonical_license
     from .utils import ARCHIVE_EXTS, EYE_IMAGING_EXTS, GENOMICS_EXTS
 
     meta = raw.get("metadata", raw)
@@ -275,7 +276,7 @@ def zenodo_record_to_metadata(raw: dict, default_id: str = ""):
         zip_contents=zip_contents,
         zip_file_types=zip_file_types,
         access_type=access_right,
-        license=meta.get("license", {}).get("id") if isinstance(meta.get("license"), dict) else None,
+        license=canonical_license(meta.get("license"), meta.get("rights")),
         access_request=access_request,
         access_request_url=access_request_url,
         access_conditions=access_conditions,
