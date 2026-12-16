@@ -10,8 +10,10 @@ from markdownify import markdownify as md
 from dotenv import load_dotenv
 import contextlib
 
+from envision.addf_export import PUBLISHER_MAP
 from envision.cli import zenodo_record_to_metadata
 from envision.metadata import DatasetMetadata
+from envision.metadata_clean import addf_rights, clean_creators, clean_keywords, harmonize_corpus
 from envision.utils import CDS_ACCESS_TYPE, CDS_ACCESS_TYPE_DEFAULT
 
 load_dotenv()
@@ -235,10 +237,8 @@ def _build_record_from_result(record, source):
         if isinstance(kw, str) and kw.startswith("<") and "><" in kw:
             parsed_keywords.extend(re.findall(r"<([^<>]+)>", kw))
         elif isinstance(kw, str):
-            parsed_keywords.extend([k.strip() for k in kw.split(",") if k.strip()])
-        else:
             parsed_keywords.append(kw)
-    keywords = parsed_keywords
+    keywords = clean_keywords(parsed_keywords)
     subjects = [{"subjectValue": kw} for kw in keywords]
 
     # Try to get richer metadata from pre-fetched files
@@ -255,7 +255,7 @@ def _build_record_from_result(record, source):
     publication_date = ""
     publication_date_source = ""
     publication_year = ""
-    license_name = "No license available"
+    rights = []
     sizes = [f"{record.get('size_mb', 0)} MB"]
     metadata_created_raw = ""
     metadata_modified_raw = ""
@@ -280,6 +280,8 @@ def _build_record_from_result(record, source):
                     "creatorName": c.get("creatorName", c.get("name", "")),
                     "nameType": c.get("nameType", "Personal"),
                     "affiliation": _build_affiliation_list(c.get("affiliation")),
+                    "orcid": c.get("orcid"),
+                    "nameIdentifier": c.get("nameIdentifier") or [],
                 }
                 for c in (m.get("creators") or meta.get("creators", []))
             )
@@ -334,15 +336,25 @@ def _build_record_from_result(record, source):
                 )
             )
 
-            if "license" in m and isinstance(m["license"], dict):
-                license_name = (
-                    m["license"].get("name") or m["license"].get("id") or license_name
-                )
-            if "license" in m and isinstance(m["license"], str):
-                license_name = m["license"] or license_name
+            # The license as each source gives it (Zenodo legacy license.id,
+            # InvenioRDM rights, Figshare license name and URL, DataCite
+            # rightsList, Kaggle licenseName), cleaned to one entry per license.
+            attrs = meta.get("attributes") if isinstance(meta.get("attributes"), dict) else {}
+            license_value = m.get("license")
+            if isinstance(license_value, str) and m.get("license_url"):
+                # a license name and its URL are one license, not two
+                license_value = {"name": license_value, "url": m["license_url"]}
+            rights = addf_rights(
+                license_value,
+                m.get("rights"),
+                m.get("rightsList") or attrs.get("rightsList"),
+                m.get("licenseName"),
+            )
 
             if not description and m.get("description"):
                 description = md(_clean_html(m["description"]))
+
+    creators = clean_creators(creators)
 
     # If no creators from metadata, use what's in the result
     if not creators and record.get("creators"):
@@ -363,6 +375,7 @@ def _build_record_from_result(record, source):
                         "affiliation": [],
                     }
                 )
+        creators = clean_creators(creators)
 
     # Timestamp
     if publication_date_source in {"created", "modified", "registered"}:
@@ -474,8 +487,8 @@ def _build_record_from_result(record, source):
                 "managingOrganization": {"name": ""},
                 "accessType": access_type,
                 "accessDetails": _access_details(access),
-                "rights": [{"rightsName": license_name}],
-                "publisher": {"publisherName": source.capitalize()},
+                "rights": rights,
+                "publisher": {"publisherName": PUBLISHER_MAP.get(source, source.capitalize())},
                 "size": sizes,
                 "fundingReference": [],
                 "format": [],
@@ -548,6 +561,13 @@ def generate_dataset_records():
             source_count += 1
 
         print(f"  {source}: {source_count} records (from {len(records)} eye_imaging)")
+
+    # One spelling for affiliations and keywords that differ only in case,
+    # accents or punctuation across the export.
+    changed = harmonize_corpus(
+        [r["publishedMetadata"]["datasetDescription"] for r in dataset_records]
+    )
+    print(f"  Harmonized {changed} affiliation and keyword spellings")
 
     with open(DATASET_RECORDS_OUTPUT_FILE, "w", encoding="utf-8") as f:
         json.dump(dataset_records, f, indent=4)

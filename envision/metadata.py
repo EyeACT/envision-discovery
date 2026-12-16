@@ -61,7 +61,10 @@ class DatasetMetadata:
 
     # Access & rights
     access_type: str | None = None
+    # license is the one canonical id (CC-BY-4.0) or license text; rights keeps
+    # every license entry as cleaned DataCite rights (name, URI, SPDX id).
     license: str | None = None
+    rights: list[dict] = field(default_factory=list)
     # Data access requests, for records whose files are not openly
     # downloadable. access_request is True when the repository offers a
     # route to ask for the data (request form, author contact), False when

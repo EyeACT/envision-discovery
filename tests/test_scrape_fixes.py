@@ -285,7 +285,7 @@ def test_adapter_fills_counts_and_archive_fields():
     assert m.zip_contents == ["d/a.tif"]
     assert m.external_links == ["https://github.com/x/y", "https://kaggle.com/d"]
     assert len(m.related_identifiers) == 3
-    assert m.license == "cc-by-4.0" and m.publication_year == "2024"
+    assert m.license == "CC-BY-4.0" and m.publication_year == "2024"
 
 
 def test_pipeline_derivations():
