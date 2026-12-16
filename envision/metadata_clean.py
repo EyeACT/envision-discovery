@@ -25,7 +25,7 @@ from collections import Counter, defaultdict
 
 from fairly.controlled import fold_key
 from fairly.licenses import license_from_uri, license_info, normalize, normalize_rights_list
-from fairly.people import creator_name_is_junk, is_placeholder, same_author, split_name_affiliation
+from fairly.people import creator_name_is_junk, fold_name, is_placeholder, same_author, split_name_affiliation
 from fairly.presets import ORG_CLEANER, SUBJECT_CLEANER
 from fairly.subjects import split_subject, subject_key
 
@@ -70,6 +70,17 @@ def _rights_candidates(value) -> list:
     if isinstance(uri, str) and uri.strip():
         entry["rightsUri"] = uri
     return [entry] if entry else []
+
+
+def rights_list(*values) -> list[dict]:
+    """The license values as cleaned DataCite rights entries (``rights``,
+    ``rightsUri``, ``rightsIdentifier``...), every entry kept, junk dropped.
+    This is what a scraper stores next to the one canonical ``license`` value,
+    so a second license or a custom license URL is not lost."""
+    entries = []
+    for v in values:
+        entries.extend(_rights_candidates(v))
+    return normalize_rights_list(entries)
 
 
 def canonical_license(*values) -> str | None:
@@ -165,10 +176,43 @@ def clean_affiliation(value) -> str | None:
 _ORCID_RE = re.compile(r"(\d{4}-\d{4}-\d{4}-\d{3}[\dX])", re.I)
 
 
+def _orcid_checksum_ok(orcid: str) -> bool:
+    """ISO 7064 11,2 check digit, as ORCID defines it."""
+    digits = orcid.replace("-", "")
+    total = 0
+    for ch in digits[:-1]:
+        total = (total + int(ch)) * 2
+    check = (12 - total % 11) % 11
+    return digits[-1].upper() == ("X" if check == 10 else str(check))
+
+
 def orcid_url(value) -> str | None:
-    """``https://orcid.org/0000-...`` for an ORCID given bare or as a URL, else None."""
+    """``https://orcid.org/0000-...`` for a valid ORCID given bare or as a URL,
+    else None (a wrong check digit gives None)."""
     m = _ORCID_RE.search(value) if isinstance(value, str) else None
-    return f"https://orcid.org/{m.group(1).upper()}" if m else None
+    if not m or not _orcid_checksum_ok(m.group(1)):
+        return None
+    return f"https://orcid.org/{m.group(1).upper()}"
+
+
+def _orcids(ids) -> set:
+    return {i["nameIdentifierValue"] for i in ids if i.get("nameIdentifierScheme") == "ORCID"}
+
+
+def _one_person(a: dict, b: dict) -> bool:
+    """Two creator entries are one person only when their names are the same
+    words in another case, order or accent form (``Milani, Paolo`` and ``paolo
+    milani``) and they do not carry two different ORCIDs. An initial is not
+    enough (``Zhang, J.`` may be another Zhang)."""
+    if not (a["nameType"] == b["nameType"] == "Personal"):
+        return False
+    oa, ob = _orcids(a.get("nameIdentifier") or []), _orcids(b.get("nameIdentifier") or [])
+    if oa and ob:
+        return bool(oa & ob)
+    if not same_author(a["creatorName"], b["creatorName"]):
+        return False
+    words = lambda n: sorted(fold_name(n).replace(",", " ").split())  # noqa: E731
+    return words(a["creatorName"]) == words(b["creatorName"])
 
 
 
@@ -205,8 +249,9 @@ def clean_creators(creators) -> list[dict]:
 
     Junk names are dropped, affiliation text that bled into a name is moved to
     the affiliation, affiliations go through the organization cleaner, and two
-    entries for one person (``Milani, Paolo`` and ``Milani, P.``) become one,
-    keeping the first name form and both sets of affiliations. Order is kept."""
+    entries for one person (``Milani, Paolo`` and ``MILANI PAOLO``, or the same
+    ORCID) become one, keeping the first name form and both sets of affiliations
+    and identifiers. Order is kept."""
     out: list[dict] = []
     for c in creators or []:
         if isinstance(c, str):
@@ -232,15 +277,16 @@ def clean_creators(creators) -> list[dict]:
             entry["nameIdentifier"] = ids
         entry["affiliation"] = [{"affiliationName": a} for a in _dedup_affiliations(affs)]
 
-        twin = next((o for o in out if o["nameType"] == name_type == "Personal"
-                     and same_author(o["creatorName"], name)), None)
+        twin = next((o for o in out if _one_person(o, entry)), None)
         if twin is None:
             out.append(entry)
             continue
         merged = [a["affiliationName"] for a in twin["affiliation"]] + [a["affiliationName"] for a in entry["affiliation"]]
         twin["affiliation"] = [{"affiliationName": a} for a in _dedup_affiliations(merged)]
-        if ids and not twin.get("nameIdentifier"):
-            twin["nameIdentifier"] = ids
+        have = {i["nameIdentifierValue"] for i in twin.get("nameIdentifier") or []}
+        extra = [i for i in ids if i["nameIdentifierValue"] not in have]
+        if extra:
+            twin["nameIdentifier"] = (twin.get("nameIdentifier") or []) + extra
     return out
 
 

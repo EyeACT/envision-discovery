@@ -14,7 +14,7 @@ from typing import Optional
 import requests
 
 from ..metadata import DatasetMetadata
-from ..metadata_clean import canonical_license
+from ..metadata_clean import canonical_license, rights_list
 from ..scraper import (
     EYE_IMAGING_EXTS,
     ARCHIVE_EXTS,
@@ -284,6 +284,7 @@ class FigshareScraper:
 
         # License
         license_name = canonical_license(detail.get("license"))
+        rights = rights_list(detail.get("license"))
 
         return DatasetMetadata(
             source="figshare",
@@ -304,6 +305,7 @@ class FigshareScraper:
             zip_contents=zip_contents,
             access_type=_access_type(detail),
             license=license_name,
+            rights=rights,
             **_access_fields(detail),
             creators=creators,
             publication_year=pub_year,

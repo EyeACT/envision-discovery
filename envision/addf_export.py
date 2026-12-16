@@ -255,7 +255,7 @@ class ADDFExporter:
         access_type = CDS_ACCESS_TYPE.get(meta.access_type, CDS_ACCESS_TYPE_DEFAULT)
 
         # Rights
-        rights = addf_rights(meta.license)
+        rights = addf_rights(meta.rights or meta.license)
 
         # Size
         size = []

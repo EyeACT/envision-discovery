@@ -281,6 +281,7 @@ def _build_record_from_result(record, source):
                     "nameType": c.get("nameType", "Personal"),
                     "affiliation": _build_affiliation_list(c.get("affiliation")),
                     "orcid": c.get("orcid"),
+                    "nameIdentifier": c.get("nameIdentifier") or [],
                 }
                 for c in (m.get("creators") or meta.get("creators", []))
             )
@@ -339,9 +340,12 @@ def _build_record_from_result(record, source):
             # InvenioRDM rights, Figshare license name and URL, DataCite
             # rightsList, Kaggle licenseName), cleaned to one entry per license.
             attrs = meta.get("attributes") if isinstance(meta.get("attributes"), dict) else {}
+            license_value = m.get("license")
+            if isinstance(license_value, str) and m.get("license_url"):
+                # a license name and its URL are one license, not two
+                license_value = {"name": license_value, "url": m["license_url"]}
             rights = addf_rights(
-                m.get("license"),
-                m.get("license_url"),
+                license_value,
                 m.get("rights"),
                 m.get("rightsList") or attrs.get("rightsList"),
                 m.get("licenseName"),

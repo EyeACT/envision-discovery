@@ -51,6 +51,19 @@ from urllib.parse import urlparse
 
 import requests
 
+try:
+    from ..metadata_clean import canonical_license, rights_list
+except ImportError:
+    # Run directly as a script (python envision/scrapers/figshare_full.py ...).
+    # Load the cleaner by path: it only needs fairly, not the envision package.
+    import importlib.util
+
+    _spec = importlib.util.spec_from_file_location(
+        "envision_metadata_clean", Path(__file__).resolve().parents[1] / "metadata_clean.py")
+    _clean = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(_clean)
+    canonical_license, rights_list = _clean.canonical_license, _clean.rights_list
+
 logger = logging.getLogger("figshare_full")
 
 API = "https://api.figshare.com/v2"
@@ -362,8 +375,6 @@ def to_record(a: dict, hit: dict) -> dict:
             link_only.append(item["download_url"])
     real = [f for f in files if not f["is_link_only"]]
     exts = Counter(_ext(f["name"] or "") for f in real)
-    from ..metadata_clean import canonical_license
-
     lic = a.get("license") or {}
     desc = _text(a.get("description") or "")
     tags = list(a.get("tags") or a.get("keywords") or [])
@@ -387,6 +398,7 @@ def to_record(a: dict, hit: dict) -> dict:
         "version": a.get("version"),
         "group_id": a.get("group_id"),
         "license": canonical_license(lic),
+        "rights": rights_list(lic),
         "license_url": lic.get("url") if isinstance(lic, dict) else None,
         "access_type": access_type(a),
         # Data access requests: confidential, metadata-only and

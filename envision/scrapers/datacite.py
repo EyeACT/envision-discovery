@@ -14,7 +14,7 @@ from typing import Optional
 import requests
 
 from ..metadata import DatasetMetadata
-from ..metadata_clean import canonical_license
+from ..metadata_clean import canonical_license, rights_list
 from ..scraper import SEARCH_TERMS
 from ..utils import request_with_backoff, ArchiveInspector
 
@@ -156,6 +156,7 @@ class DataCiteScraper:
         # License / rights
         rights = attrs.get("rightsList", [])
         license_name = canonical_license(rights)
+        rights = rights_list(rights)
 
         # Related identifiers
         related = []
@@ -208,6 +209,7 @@ class DataCiteScraper:
             access_type=None,
             access_request=None,
             license=license_name,
+            rights=rights,
             creators=creators,
             publication_year=pub_year if pub_year else None,
             dates=dates,
