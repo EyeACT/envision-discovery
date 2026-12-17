@@ -147,6 +147,7 @@ def _build_results(metadata_records, classifications, image_positives=None):
             "zip_file_types": _zip_file_types(meta),
             "external_links": meta.external_links[:10],
             "related_dois": _related_dois(meta),
+            "version": meta.version
         }
         if image_positives is not None:
             on_list = image_positives.find(

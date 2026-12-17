@@ -31,6 +31,7 @@ class DatasetMetadata:
     source_id: str
     doi: str | None = None
     url: str = ""
+    version: str | None = None
 
     # Text for classification
     title: str = ""

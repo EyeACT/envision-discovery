@@ -12,7 +12,7 @@ import contextlib
 
 from envision.cli import zenodo_record_to_metadata
 from envision.metadata import DatasetMetadata
-from envision.utils import CDS_ACCESS_TYPE, CDS_ACCESS_TYPE_DEFAULT
+from envision.utils import CDS_ACCESS_TYPE, CDS_ACCESS_TYPE_DEFAULT, from_doi
 
 load_dotenv()
 
@@ -192,7 +192,6 @@ def _access_fields(record, meta_obj):
             out[k] = getattr(meta_obj, k, None) if meta_obj is not None else None
     return out
 
-
 def _version_from_record(record, doi):
     """The dataset's version, or "" when the source doesn't give one.
 
@@ -203,8 +202,11 @@ def _version_from_record(record, doi):
     version = record.get("version")
     if version not in (None, ""):
         return str(version)
-    match = re.search(r"\.v(\d+)$", doi or "", re.IGNORECASE)
-    return match.group(1) if match else ""
+
+    version_fd = from_doi(doi)
+    version = version_fd
+
+    return str(version) if version else None
 
 
 def _build_record_from_result(record, source):
@@ -621,9 +623,11 @@ def add_dataset_records_to_database():
                     print(f"    Response: {e.response.text[:2000]}")
                 failed[name] += 1
 
-    print()
     for name in endpoints:
         print(f"{name}: posted {success[name]} records ({failed[name]} failed)")
+
+
+
 
 
 if __name__ == "__main__":

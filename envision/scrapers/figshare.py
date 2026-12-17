@@ -21,7 +21,7 @@ from ..scraper import (
     SEARCH_TERMS,
     extract_weblinks_from_description,
 )
-from ..utils import request_with_backoff, ArchiveInspector
+from ..utils import request_with_backoff, ArchiveInspector, from_doi, from_url
 
 logger = logging.getLogger(__name__)
 
@@ -277,6 +277,9 @@ class FigshareScraper:
         # DOI
         doi = detail.get("doi")
 
+        # get version
+        version = detail.get("version")
+
         # Publication year
         pub_date = detail.get("published_date", "")
         pub_year = pub_date[:4] if pub_date and len(pub_date) >= 4 else None
@@ -311,4 +314,5 @@ class FigshareScraper:
             related_identifiers=[],
             external_links=[],
             files=download_files,
+            version=version
         )
