@@ -67,6 +67,13 @@ NEGATIVE_STATUSES = {"no_eye_images", "mask_dominated", "no_image_files", "no_im
 # Statuses the scanner tries again on the next run
 RETRY_STATUSES = ("error", "crashed", "remote_listing_failed")
 
+# Values of the portal's PublishedDataset.verificationStatus
+VERIFICATION_CONFIRMED = "confirmed"            # eye images found in the files
+VERIFICATION_NO_EYE_IMAGES = "no_eye_images"    # text matched, finished scan found no supported eye image
+VERIFICATION_NOT_VERIFIABLE = "not_verifiable"  # scan cannot finish: too large, restricted, unreadable, ...
+VERIFICATION_PENDING = "pending"                # not scanned yet, or a failed scan that is tried again
+VERIFICATION_NOT_CHECKED = "not_checked"        # source the image classifier does not read
+
 # CNN class -> modality stored on the portal (same values as the portal's
 # scripts/import-image-analysis.ts, so both writers agree)
 MODALITIES = {
@@ -259,6 +266,30 @@ def image_label_of(row: dict) -> str:
     if status in NEGATIVE_STATUSES:
         return "NEGATIVE"
     return "UNKNOWN"
+
+
+def verification_of(row: dict, source: str) -> tuple[str, str | None] | None:
+    """Portal verification status and scanner detail of one result row.
+
+    ``row`` is a row of ``<source>_all_results.json`` (after ``merge``).
+    Returns None when this run says nothing about the record: a Zenodo or
+    Figshare row without image fields (image step off, or record not
+    scanned). The portal then keeps what it has, so a text-only run never
+    undoes an earlier scan.
+    """
+    if source not in SOURCES:
+        return VERIFICATION_NOT_CHECKED, None
+    label = row.get("image_label")
+    if label is None:
+        return None
+    status = row.get("image_status")
+    if label == "EYE_IMAGING":
+        return VERIFICATION_CONFIRMED, status
+    if label == "NEGATIVE":
+        return VERIFICATION_NO_EYE_IMAGES, status
+    if status in RETRY_STATUSES:
+        return VERIFICATION_PENDING, status
+    return VERIFICATION_NOT_VERIFIABLE, status
 
 
 def modalities_of(row: dict) -> list[dict]:

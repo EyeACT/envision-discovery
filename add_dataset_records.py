@@ -12,6 +12,7 @@ import contextlib
 from urllib.parse import urlparse
 
 from envision.cli import zenodo_record_to_metadata
+from envision.image_classifier import verification_of
 from envision.metadata import DatasetMetadata
 from envision.utils import CDS_ACCESS_TYPE, CDS_ACCESS_TYPE_DEFAULT, from_doi
 
@@ -91,6 +92,7 @@ METADATA_DIRS = {
     "osf": "data/metadata/osf",
 }
 
+
 def _access_details(access):
     """CDS accessDetails: description is required (minLength 1) whenever the
     dataset is not plainly open; url points at the request page."""
@@ -105,6 +107,7 @@ def _access_details(access):
     if access.get("access_request_url"):
         details["url"] = access["access_request_url"]
     return details
+
 
 API_KEY = os.getenv("EXTERNAL_API_KEY")
 SITES = {
@@ -192,6 +195,7 @@ def _access_fields(record, meta_obj):
         else:
             out[k] = getattr(meta_obj, k, None) if meta_obj is not None else None
     return out
+
 
 def _is_figshare(record, source=None):
     """Whether the record is hosted on Figshare (figshare.com or a portal on it)."""
@@ -511,6 +515,9 @@ def _build_record_from_result(record, source):
             "validationInfo": "",
         },
         "modalities": record.get("image_modalities"),
+        # [status, detail] for the portal's verification filter, or None
+        # when this run did not scan the record (portal keeps what it has)
+        "verification": verification_of(record, source),
         "external": True,
         "externalUrl": url,
         "created": str(created_unix_timestamp),
@@ -580,7 +587,9 @@ def add_dataset_records_to_database():
         if url
     }
     if not endpoints:
-        print("No sites configured: set STAGING_API_BASE_URL and/or PRODUCTION_API_BASE_URL")
+        print(
+            "No sites configured: set STAGING_API_BASE_URL and/or PRODUCTION_API_BASE_URL"
+        )
         return
 
     for name, endpoint in endpoints.items():
@@ -616,6 +625,11 @@ def add_dataset_records_to_database():
         # scanned, or the scan did not finish) the portal keeps what it has.
         if record.get("modalities") is not None:
             payload["modalities"] = record["modalities"]
+        # Same rule for the verification status: sent only when this run knows it
+        if record.get("verification"):
+            status, detail = record["verification"]
+            payload["verificationStatus"] = status
+            payload["verificationDetail"] = detail
 
         print(
             f"  Posting '{record['title'][:60]}'... for Date Created: {record['created']}"
@@ -638,9 +652,6 @@ def add_dataset_records_to_database():
 
     for name in endpoints:
         print(f"{name}: posted {success[name]} records ({failed[name]} failed)")
-
-
-
 
 
 if __name__ == "__main__":

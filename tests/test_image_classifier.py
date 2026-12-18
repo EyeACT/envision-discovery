@@ -132,6 +132,22 @@ def test_finished_negative_scan_sends_empty_modalities(tmp_path):
     assert "image_modalities" not in out["4"]       # not scanned: portal keeps what it has
 
 
+def test_verification_status_follows_the_scan(tmp_path):
+    rows = _rows(n_text_eye=("2", "4", "5", "6"), ids=("1", "2", "4", "5", "6"))
+    _results(tmp_path, "zenodo", rows)
+    scan = {**_scan(tmp_path), "5": _scan_row("5", "skipped_size"), "6": _scan_row("6", "error")}
+    ic.merge("zenodo", tmp_path, scan, "either")
+    out = {r["source_id"]: r for r in _load(tmp_path, "zenodo_all_results.json")}
+    assert ic.verification_of(out["1"], "zenodo") == ("confirmed", "ok")
+    assert ic.verification_of(out["2"], "zenodo") == ("no_eye_images", "no_eye_images")
+    assert ic.verification_of(out["5"], "zenodo") == ("not_verifiable", "skipped_size")
+    assert ic.verification_of(out["6"], "zenodo") == ("pending", "error")   # tried again next run
+    assert ic.verification_of(out["4"], "zenodo") is None                   # not scanned: portal keeps its value
+    # text-only run (no image fields): nothing is sent for Zenodo or Figshare
+    assert ic.verification_of({"label": "EYE_IMAGING"}, "figshare") is None
+    assert ic.verification_of({"label": "EYE_IMAGING"}, "osf") == ("not_checked", None)
+
+
 def test_image_positive_list_survives_the_image_step(tmp_path):
     rows = _rows(ids=("2",))
     rows[0].update(label="EYE_IMAGING", text_label="NEGATIVE", image_positive_list=True)
@@ -210,6 +226,31 @@ def test_portal_payload_sends_modalities_only_when_found(tmp_path, monkeypatch):
     assert sent[0]["modalities"] == mods
     assert "modalities" not in sent[1]          # no finished scan: portal keeps its rows
     assert sent[2]["modalities"] == []          # finished scan, no eye images: clears them
+
+
+def test_portal_payload_sends_verification_only_when_known(tmp_path, monkeypatch):
+    pytest.importorskip("cuid2")
+    pytest.importorskip("markdownify")
+    import add_dataset_records as adr
+
+    base = {"title": "t", "datasetId": "d", "canonicalId": "c", "created": "1", "data": {}, "doi": "",
+            "publishedMetadata": {}, "PublishedDatasetRegistrationDetails": {}}
+    path = tmp_path / "datasetRecord.json"
+    path.write_text(json.dumps([{**base, "verification": ["not_verifiable", "skipped_size"]},
+                                {**base, "verification": None}]), encoding="utf-8")
+    monkeypatch.setattr(adr, "DATASET_RECORDS_OUTPUT_FILE", str(path))
+    monkeypatch.setattr(adr, "SITES", {"staging": "https://example.invalid"})
+    sent = []
+
+    class Ok:
+        def raise_for_status(self):
+            pass
+
+    monkeypatch.setattr(adr.requests, "post", lambda url, headers, json, timeout: sent.append(json) or Ok())
+    adr.add_dataset_records_to_database()
+    assert sent[0]["verificationStatus"] == "not_verifiable"
+    assert sent[0]["verificationDetail"] == "skipped_size"
+    assert "verificationStatus" not in sent[1]
 
 
 def test_cli_text_only_source_needs_no_model(monkeypatch):

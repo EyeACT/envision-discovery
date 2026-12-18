@@ -92,3 +92,26 @@ earlier scan). For a record with no finished scan the field is left out and the
 portal keeps what it has. A modality is listed only when the scanner counts it as present (its own
 cutoff), the same rule as the portal's `scripts/import-image-analysis.ts`, so
 both writers give the same counts.
+
+## Verification status on the portal
+
+`add_dataset_records.py` also sends `verificationStatus` (and the scanner's
+status as `verificationDetail`), which the portal's "Imaging Data
+Verification" filter reads:
+
+| `verificationStatus` | When |
+|----------------------|------|
+| `confirmed` | `image_label` is `EYE_IMAGING` |
+| `no_eye_images` | `image_label` is `NEGATIVE`: the text matched, but the scan found none of the image types the CNN knows |
+| `not_verifiable` | `image_label` is `UNKNOWN` and the scan will not finish on a retry (too large, restricted, unreadable, ...) |
+| `pending` | `image_label` is `UNKNOWN` after a scan that is tried again (`error`, `crashed`, `remote_listing_failed`) |
+| `not_checked` | the source is not Zenodo or Figshare, so it is never scanned |
+
+A Zenodo or Figshare record without image fields (image step off, or not
+scanned) is sent without a status, and the portal keeps what it has. A new
+dataset posted that way starts as `pending`.
+
+Text-positive records with no eye images found are kept on the portal (with
+the default `--nominate either`) and shown as `no_eye_images`: the CNN knows
+six image types only, so a slit-lamp or external eye photo dataset would
+otherwise be dropped.

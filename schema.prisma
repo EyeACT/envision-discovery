@@ -869,6 +869,18 @@ model PublishedDataset {
     external    Boolean @default(false)
     externalUrl String?
 
+    // What the image classifier found in the dataset's files (shown by the "Imaging Data Verification" filter)
+    // confirmed | no_eye_images | not_verifiable | pending | not_checked
+    verificationStatus String  @default("not_checked")
+    verificationDetail String? // The scanner's own status, e.g. "skipped_size" or "no_image_files"; a note when set by hand
+    verificationManual Boolean @default(false) // Set by hand (scripts/set-verification-status.ts): pipeline runs leave the status alone
+
+    // Set by hand when this row duplicates another published dataset (e.g. the same Figshare item registered by two DOIs).
+    // Duplicates are hidden from discovery and metrics; the row it points to is the one to keep.
+    duplicateOfId Int?
+    duplicateOf   PublishedDataset?  @relation("PublishedDatasetDuplicates", fields: [duplicateOfId], references: [id], onDelete: SetNull)
+    duplicates    PublishedDataset[] @relation("PublishedDatasetDuplicates")
+
     updated DateTime @updatedAt
     created DateTime @default(now())
 
@@ -876,6 +888,24 @@ model PublishedDataset {
 
     PublishedDatasetRegistrationDetails PublishedDatasetRegistrationDetails?
     PublishedDatasetModality            PublishedDatasetModality[]
+    PublishedDatasetFileSummary         PublishedDatasetFileSummary?
+}
+
+model PublishedDatasetFileSummary {
+    id String @id @default(cuid(2))
+
+    publishedDatasetId Int              @unique
+    publishedDataset   PublishedDataset @relation(fields: [publishedDatasetId], references: [id], onDelete: Cascade)
+
+    itemType String? // Item type in the source repository, e.g. "dataset" | "figure" | "media"
+
+    imageFileCount Int // Includes images inside archives
+    fileTypeCounts Json // { [extension]: count }
+    censusFileCount Int @default(0)
+    maskFileCount  Int  @default(0) // Segmentation masks / annotations found among the images
+
+    updated DateTime @updatedAt
+    created DateTime @default(now())
 }
 
 model PublishedDatasetModality {
@@ -1000,4 +1030,12 @@ model ContactMessage {
 
     created DateTime @default(now())
     updated DateTime @updatedAt
+}
+
+model MetricsSnapshot {
+    id          Int      @id @default(autoincrement())
+    snapshot    Json?
+    generatedAt DateTime @default(now())
+
+    @@index([generatedAt])
 }
