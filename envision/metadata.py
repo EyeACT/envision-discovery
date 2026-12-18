@@ -81,6 +81,9 @@ class DatasetMetadata:
     registered: str | None = None
     created: str | None = None
     dates: list[dict] = field(default_factory=list)
+    # The source's last-modified value for the record, as its search results
+    # give it (see SavedRecords). None in records saved before it was kept.
+    source_modified: str | None = None
 
     # Links
     related_identifiers: list[dict] = field(default_factory=list)
@@ -140,3 +143,68 @@ class DatasetMetadata:
         for jf in metadata_dir.glob("*.json"):
             ids.add(jf.stem)
         return ids
+
+
+def _saved_stamp(d: dict) -> str | None:
+    return d.get("source_modified")
+
+
+class SavedRecords:
+    """Decides which search hits a scraper fetches.
+
+    A hit is fetched when it is new, or when it is saved but the source's
+    last-modified value in the search result differs from the saved one, so
+    a re-scrape picks up edits instead of keeping the first copy forever.
+    A record saved without a value (before this was kept) is fetched once
+    to store one. A hit is skipped when it is unchanged, when the source
+    gives no value for it (nothing to compare), or when it was already
+    handled this run (the same record turns up under several search terms).
+    """
+
+    def __init__(self, stamps: dict[str, str | None] | None = None):
+        self.stamps: dict[str, str | None] = dict(stamps or {})
+        self.handled: set[str] = set()
+        self.new = 0
+        self.refreshed = 0
+        self.unchanged = 0
+
+    @classmethod
+    def from_dir(cls, metadata_dir: Path, stamp_of=_saved_stamp) -> SavedRecords:
+        """Read the saved records' IDs (file names) and last-modified values."""
+        stamps: dict[str, str | None] = {}
+        if metadata_dir.exists():
+            for jf in metadata_dir.glob("*.json"):
+                try:
+                    with open(jf) as f:
+                        stamp = stamp_of(json.load(f))
+                except Exception as e:
+                    logger.warning(f"Failed to read {jf}: {e}")
+                    stamp = None
+                stamps[jf.stem] = str(stamp) if stamp not in (None, "") else None
+        return cls(stamps)
+
+    def __len__(self) -> int:
+        return len(self.stamps)
+
+    def add(self, record_id, stamp: str | None = None):
+        """Record a saved record, as if it were on disk."""
+        self.stamps[str(record_id)] = stamp
+
+    def should_fetch(self, record_id, stamp) -> bool:
+        """Whether to fetch the record now. Counts each record once per run."""
+        record_id = str(record_id)
+        if record_id in self.handled:
+            return False
+        self.handled.add(record_id)
+        if record_id not in self.stamps:
+            self.new += 1
+            return True
+        stamp = str(stamp) if stamp not in (None, "") else None
+        if stamp is not None and stamp != self.stamps[record_id]:
+            self.refreshed += 1
+            return True
+        self.unchanged += 1
+        return False
+
+    def summary(self) -> str:
+        return f"{self.new} new, {self.refreshed} changed since saved, {self.unchanged} unchanged"

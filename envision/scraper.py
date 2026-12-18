@@ -23,11 +23,12 @@ import struct
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, List, Optional, Set
+from typing import Dict, List, Optional
 
 import requests
 from bs4 import BeautifulSoup
 
+from .metadata import SavedRecords
 from .utils import request_with_backoff, ArchiveInspector, PaginatedSearch, EYE_IMAGING_EXTS as UTILS_IMAGING_EXTS, GENOMICS_EXTS as UTILS_GENOMICS_EXTS, ARCHIVE_EXTS as UTILS_ARCHIVE_EXTS
 
 logging.basicConfig(
@@ -420,6 +421,11 @@ def _build_zenodo_query(term: str) -> str:
     return " ".join(parts)
 
 
+def _zenodo_modified(record: Dict) -> Optional[str]:
+    """Last-modified time of a Zenodo record (search hit or saved file)."""
+    return record.get("modified") or record.get("updated") or None
+
+
 class ZenodoScraper:
     """Scrape Zenodo for eye imaging datasets with ZIP inspection."""
 
@@ -432,19 +438,18 @@ class ZenodoScraper:
     def __init__(self, output_dir: Path, resume: bool = True):
         self.session = requests.Session()
         self.session.headers.update({"Accept": "application/json"})
-        self.seen_records: Set[int] = set()
         self.output_dir = Path(output_dir)
         self.metadata_dir = self.output_dir / "metadata" / "zenodo"
         self.metadata_dir.mkdir(parents=True, exist_ok=True)
 
-        if resume:
-            for f in self.metadata_dir.glob("*.json"):
-                try:
-                    self.seen_records.add(int(f.stem))
-                except ValueError:
-                    pass
-            if self.seen_records:
-                logger.info(f"Resuming: {len(self.seen_records)} existing records")
+        # Saved files are the raw Zenodo records, so their own "modified"
+        # is compared with the search hit's
+        self.saved = (
+            SavedRecords.from_dir(self.metadata_dir, stamp_of=_zenodo_modified)
+            if resume else SavedRecords()
+        )
+        if self.saved:
+            logger.info(f"Resuming: {len(self.saved)} existing records")
 
         self.stats = {
             "total_searched": 0,
@@ -454,6 +459,8 @@ class ZenodoScraper:
             "with_genomics_only": 0,
             "zips_inspected": 0,
             "skipped_existing": 0,
+            "refreshed": 0,
+            "dropped_on_refresh": 0,
             "kept_uninspectable_archive": 0,
             "kept_files_not_public": 0,
         }
@@ -553,15 +560,23 @@ class ZenodoScraper:
                     record_id = hit.get("id")
                     if not record_id:
                         continue
-                    if record_id in self.seen_records:
+                    if not self.saved.should_fetch(record_id, _zenodo_modified(hit)):
                         self.stats["skipped_existing"] += 1
                         continue
-
-                    self.seen_records.add(record_id)
+                    refreshing = str(record_id) in self.saved.stamps
                     self.stats["total_searched"] += 1
 
                     enriched = self._enrich_record(hit, inspect_zips)
-                    if self._should_keep(enriched):
+                    if not self._should_keep(enriched):
+                        if refreshing:
+                            # Edited so it no longer qualifies: drop the old copy,
+                            # as a scrape from scratch would not have saved it
+                            (self.metadata_dir / f"{record_id}.json").unlink(missing_ok=True)
+                            self.stats["dropped_on_refresh"] += 1
+                            logger.info(f"  Zenodo {record_id} no longer qualifies after an edit; removed")
+                    else:
+                        if refreshing:
+                            self.stats["refreshed"] += 1
                         records.append(enriched)
                         self._save_metadata(enriched)
                         self.stats["datasets_found"] += 1
@@ -813,6 +828,11 @@ def run_scrape(
         f"Query report: {len(problems)} term(s) capped or errored, "
         f"{len(scraper.failures)} failed request(s) -> "
         f"{output_dir / 'scrape_query_report.json'}"
+    )
+
+    logger.info(
+        f"Saved records: {scraper.saved.summary()}; "
+        f"{scraper.stats['dropped_on_refresh']} dropped after edits"
     )
 
     if scraper.stats["kept_uninspectable_archive"]:

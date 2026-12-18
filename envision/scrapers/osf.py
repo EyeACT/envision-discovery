@@ -27,7 +27,7 @@ from typing import Optional
 
 import requests
 
-from ..metadata import DatasetMetadata
+from ..metadata import DatasetMetadata, SavedRecords
 from ..scraper import (
     EYE_IMAGING_EXTS,
     ARCHIVE_EXTS,
@@ -85,9 +85,9 @@ class OSFScraper:
 
         self.metadata_dir = (Path(output_dir) if output_dir else Path.cwd() / "data") / "metadata" / "osf"
         self.metadata_dir.mkdir(parents=True, exist_ok=True)
-        self.seen_ids = DatasetMetadata.existing_ids(self.metadata_dir)
-        if self.seen_ids:
-            logger.info(f"Resuming: {len(self.seen_ids)} existing OSF records")
+        self.saved = SavedRecords.from_dir(self.metadata_dir)
+        if self.saved:
+            logger.info(f"Resuming: {len(self.saved)} existing OSF records")
 
     def _request(self, method, url_or_endpoint, **kwargs):
         """Make a rate-limited OSF API request, respecting the hourly window."""
@@ -150,12 +150,11 @@ class OSFScraper:
 
             for card in cards:
                 item_id, item_type = self._card_id_and_type(card)
-                if not item_id or item_id in self.seen_ids:
-                    continue
-                self.seen_ids.add(item_id)
-
                 # Only projects and registrations (not preprints, files, users)
-                if item_type is None:
+                if not item_id or item_type is None:
+                    continue
+                modified = self._card_modified(card)
+                if not self.saved.should_fetch(item_id, modified):
                     continue
 
                 item = self._get_item(item_id, item_type)
@@ -163,6 +162,7 @@ class OSFScraper:
                     continue
                 meta = self._item_to_metadata(item)
                 if meta:
+                    meta.source_modified = modified
                     meta.save(self.metadata_dir)
                     results.append(meta)
 
@@ -171,6 +171,19 @@ class OSFScraper:
             params = {}
 
         return results
+
+    @staticmethod
+    def _card_modified(card) -> Optional[str]:
+        """dateModified of a SHARE search result (a day, no time), or None."""
+        values = card.get("dateModified") if isinstance(card, dict) else None
+        if not isinstance(values, list):
+            values = [values]
+        for v in values:
+            if isinstance(v, dict):
+                v = v.get("@value")
+            if v:
+                return str(v)
+        return None
 
     @staticmethod
     def _card_id_and_type(card) -> tuple[str, Optional[str]]:
@@ -230,6 +243,7 @@ class OSFScraper:
                 f"{len(search_terms)} terms ({SEARCH_URL}). Records already on "
                 f"disk are kept.",
             )
+        logger.info(f"OSF: {self.saved.summary()}")
         return all_results
 
     def _get_files(self, item_id: str, item_type: str) -> list[dict]:

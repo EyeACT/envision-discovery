@@ -13,7 +13,7 @@ from typing import Optional
 
 import requests
 
-from ..metadata import DatasetMetadata
+from ..metadata import DatasetMetadata, SavedRecords
 from ..scraper import SEARCH_TERMS
 from ..utils import request_with_backoff, ArchiveInspector
 
@@ -32,9 +32,9 @@ class DataCiteScraper:
         self.session.headers.update({"Accept": "application/json"})
         self.metadata_dir = (Path(output_dir) if output_dir else Path.cwd() / "data") / "metadata" / "datacite"
         self.metadata_dir.mkdir(parents=True, exist_ok=True)
-        self.seen_dois = DatasetMetadata.existing_ids(self.metadata_dir)
-        if self.seen_dois:
-            logger.info(f"Resuming: {len(self.seen_dois)} existing DataCite records")
+        self.saved = SavedRecords.from_dir(self.metadata_dir)
+        if self.saved:
+            logger.info(f"Resuming: {len(self.saved)} existing DataCite records")
 
     def _request(self, method, url_or_endpoint, **kwargs):
         """Make a rate-limited DataCite API request."""
@@ -74,12 +74,13 @@ class DataCiteScraper:
             for item in items:
                 doi = item.get("id", "")
                 safe_id = doi.replace("/", "_")
-                if not doi or safe_id in self.seen_dois:
+                modified = (item.get("attributes") or {}).get("updated")
+                if not doi or not self.saved.should_fetch(safe_id, modified):
                     continue
-                self.seen_dois.add(safe_id)
 
                 meta = self._item_to_metadata(item)
                 if meta:
+                    meta.source_modified = modified
                     meta.save(self.metadata_dir)
                     results.append(meta)
 
@@ -107,6 +108,7 @@ class DataCiteScraper:
             results = self.search(term, max_results=max_per_query)
             all_results.extend(results)
             logger.info(f"  Found {len(results)} (total: {len(all_results)})")
+        logger.info(f"DataCite: {self.saved.summary()}")
         return all_results
 
     def _item_to_metadata(self, item: dict) -> DatasetMetadata | None:

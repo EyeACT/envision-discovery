@@ -13,7 +13,7 @@ from typing import Optional
 
 import requests
 
-from ..metadata import DatasetMetadata
+from ..metadata import DatasetMetadata, SavedRecords
 from ..scraper import (
     EYE_IMAGING_EXTS,
     ARCHIVE_EXTS,
@@ -72,6 +72,13 @@ def _access_fields(detail: dict) -> dict:
             "access_conditions": None, "embargo_until": None}
 
 
+def _figshare_modified(article: dict) -> str | None:
+    """Last-modified value of a Figshare search result: modified_date, or
+    the timeline's revision date. None when the result has neither."""
+    timeline = article.get("timeline") if isinstance(article.get("timeline"), dict) else {}
+    return article.get("modified_date") or timeline.get("revision") or None
+
+
 class FigshareScraper:
     """Scrape Figshare for eye imaging datasets.
 
@@ -94,9 +101,9 @@ class FigshareScraper:
             logger.info("Figshare: using API token (higher rate limits)")
         self.metadata_dir = (Path(output_dir) if output_dir else Path.cwd() / "data") / "metadata" / "figshare"
         self.metadata_dir.mkdir(parents=True, exist_ok=True)
-        self.seen_ids = DatasetMetadata.existing_ids(self.metadata_dir)
-        if self.seen_ids:
-            logger.info(f"Resuming: {len(self.seen_ids)} existing Figshare records")
+        self.saved = SavedRecords.from_dir(self.metadata_dir)
+        if self.saved:
+            logger.info(f"Resuming: {len(self.saved)} existing Figshare records")
 
     def _request(self, method, endpoint, **kwargs):
         """Make a rate-limited Figshare API request."""
@@ -109,7 +116,7 @@ class FigshareScraper:
         """Add the article version to saved records that lack one.
 
         Records saved before versions were scraped are skipped by search()
-        (their IDs are in seen_ids), so they would never get a version. This
+        while Figshare reports them unchanged, so they would never get a version. This
         fetches only articles/{id} for each of them and rewrites the record.
         A record whose detail fetch failed when it was scraped is saved
         without a version, so it is retried here too.
@@ -171,12 +178,13 @@ class FigshareScraper:
 
                 for article in articles:
                     article_id = str(article.get("id", ""))
-                    if not article_id or article_id in self.seen_ids:
+                    modified = _figshare_modified(article)
+                    if not article_id or not self.saved.should_fetch(article_id, modified):
                         continue
-                    self.seen_ids.add(article_id)
 
                     meta = self._article_to_metadata(article, inspect_zips)
                     if meta:
+                        meta.source_modified = modified
                         meta.save(self.metadata_dir)
                         results.append(meta)
                     if max_results is not None and len(results) >= max_results:
@@ -212,6 +220,7 @@ class FigshareScraper:
         for meta in all_results:
             if meta.source_id in backfilled:
                 meta.version = backfilled[meta.source_id]
+        logger.info(f"Figshare: {self.saved.summary()}")
         return all_results
 
     def _article_to_metadata(

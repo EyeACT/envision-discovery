@@ -102,8 +102,8 @@ def test_results_are_read_from_the_osf_api_and_saved(scraper):
     assert (scraper.metadata_dir / "abc12.json").exists()
 
 
-def test_seen_ids_and_other_types_cost_no_lookup(scraper):
-    scraper.seen_ids.add("old11")
+def test_saved_ids_and_other_types_cost_no_lookup(scraper):
+    scraper.saved.add("old11")
     route(
         scraper,
         [FakeResponse({"data": [card("old11"), card("pre22", "Preprint"), card("new33"), "junk", {"@id": "https://example.org/x"}], "links": {}})],

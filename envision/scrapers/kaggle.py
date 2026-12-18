@@ -13,7 +13,7 @@ from typing import Optional
 
 import requests
 
-from ..metadata import DatasetMetadata
+from ..metadata import DatasetMetadata, SavedRecords
 from ..scraper import (
     EYE_IMAGING_EXTS,
     ARCHIVE_EXTS,
@@ -104,9 +104,9 @@ class KaggleScraper:
         self.session.headers.update({"Accept": "application/json"})
         self.metadata_dir = (Path(output_dir) if output_dir else Path.cwd() / "data") / "metadata" / "kaggle"
         self.metadata_dir.mkdir(parents=True, exist_ok=True)
-        self.seen_refs = DatasetMetadata.existing_ids(self.metadata_dir)
-        if self.seen_refs:
-            logger.info(f"Resuming: {len(self.seen_refs)} existing Kaggle records")
+        self.saved = SavedRecords.from_dir(self.metadata_dir)
+        if self.saved:
+            logger.info(f"Resuming: {len(self.saved)} existing Kaggle records")
 
         creds = _load_credentials()
         if creds and "bearer" in creds:
@@ -151,13 +151,13 @@ class KaggleScraper:
             for dataset in datasets:
                 ref = dataset.get("ref", "")
                 safe_id = ref.replace("/", "_")
-                if not ref or safe_id in self.seen_refs:
+                modified = dataset.get("lastUpdated")
+                if not ref or not self.saved.should_fetch(safe_id, modified):
                     continue
-                self.seen_refs.add(safe_id)
-
 
                 meta = self._dataset_to_metadata(dataset, inspect_zips)
                 if meta:
+                    meta.source_modified = modified
                     meta.save(self.metadata_dir)
                     results.append(meta)
 
@@ -185,6 +185,7 @@ class KaggleScraper:
             results = self.search(term, max_results=max_per_query, inspect_zips=inspect_zips)
             all_results.extend(results)
             logger.info(f"  Found {len(results)} (total: {len(all_results)})")
+        logger.info(f"Kaggle: {self.saved.summary()}")
         return all_results
 
     def _list_files_via_remote_zip(

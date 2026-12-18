@@ -12,7 +12,7 @@ from typing import Optional
 
 import requests
 
-from ..metadata import DatasetMetadata
+from ..metadata import DatasetMetadata, SavedRecords
 from ..scraper import (
     EYE_IMAGING_EXTS,
     ARCHIVE_EXTS,
@@ -26,6 +26,19 @@ logger = logging.getLogger(__name__)
 API_BASE = "https://datadryad.org/api/v2"
 
 
+def _dryad_modified(ds: dict) -> str | None:
+    """Version number and last-modified day of a Dryad search result.
+
+    lastModificationDate has no time, so the version number is kept too:
+    a new version on the day of the last scrape still counts as a change.
+    """
+    version = ds.get("versionNumber")
+    day = ds.get("lastModificationDate")
+    if version is None and not day:
+        return None
+    return f"v{version} {day or ''}".strip()
+
+
 class DryadScraper:
     """Scrape Dryad for eye imaging datasets."""
 
@@ -36,9 +49,9 @@ class DryadScraper:
         self.session.headers.update({"Accept": "application/json"})
         self.metadata_dir = (Path(output_dir) if output_dir else Path.cwd() / "data") / "metadata" / "dryad"
         self.metadata_dir.mkdir(parents=True, exist_ok=True)
-        self.seen_ids = DatasetMetadata.existing_ids(self.metadata_dir)
-        if self.seen_ids:
-            logger.info(f"Resuming: {len(self.seen_ids)} existing Dryad records")
+        self.saved = SavedRecords.from_dir(self.metadata_dir)
+        if self.saved:
+            logger.info(f"Resuming: {len(self.saved)} existing Dryad records")
 
     def _request(self, method, url_or_endpoint, **kwargs):
         """Make a rate-limited Dryad API request."""
@@ -72,12 +85,13 @@ class DryadScraper:
             for ds in datasets:
                 ds_id = str(ds.get("identifier", ""))
                 safe_id = ds_id.replace("/", "_")
-                if not ds_id or safe_id in self.seen_ids:
+                modified = _dryad_modified(ds)
+                if not ds_id or not self.saved.should_fetch(safe_id, modified):
                     continue
-                self.seen_ids.add(safe_id)
 
                 meta = self._dataset_to_metadata(ds, inspect_zips)
                 if meta:
+                    meta.source_modified = modified
                     meta.save(self.metadata_dir)
                     results.append(meta)
 
@@ -105,6 +119,7 @@ class DryadScraper:
             results = self.search(term, max_results=max_per_query, inspect_zips=inspect_zips)
             all_results.extend(results)
             logger.info(f"  Found {len(results)} (total: {len(all_results)})")
+        logger.info(f"Dryad: {self.saved.summary()}")
         return all_results
 
     def _get_files(self, doi: str, version_id: str | None = None) -> list[dict]:
