@@ -105,6 +105,39 @@ class FigshareScraper:
             self.session, method, f"{API_BASE}/{endpoint}", **kwargs
         )
 
+    def backfill_versions(self) -> dict[str, str]:
+        """Add the article version to saved records that lack one.
+
+        Records saved before versions were scraped are skipped by search()
+        (their IDs are in seen_ids), so they would never get a version. This
+        fetches only articles/{id} for each of them and rewrites the record.
+        A record whose detail fetch failed when it was scraped is saved
+        without a version, so it is retried here too.
+        Returns {source_id: version} for the records updated.
+        """
+        updated: dict[str, str] = {}
+        for path in sorted(self.metadata_dir.glob("*.json")):
+            try:
+                meta = DatasetMetadata.load(path)
+            except Exception as e:
+                logger.warning(f"Failed to load {path}: {e}")
+                continue
+            if meta.version not in (None, ""):
+                continue
+            resp = self._request("get", f"articles/{meta.source_id}")
+            if resp is None:
+                logger.debug(f"Could not fetch Figshare article {meta.source_id} for version")
+                continue
+            version = resp.json().get("version")
+            if version in (None, ""):
+                continue
+            meta.version = str(version)
+            meta.save(self.metadata_dir)
+            updated[meta.source_id] = meta.version
+        if updated:
+            logger.info(f"Figshare: added versions to {len(updated)} saved records")
+        return updated
+
     def search(
         self,
         query: str,
@@ -165,12 +198,20 @@ class FigshareScraper:
         if search_terms is None:
             search_terms = SEARCH_TERMS
 
+        self.backfill_versions()
+
         all_results = []
         for i, term in enumerate(search_terms, 1):
             logger.info(f"[{i}/{len(search_terms)}] Figshare: '{term}'")
             results = self.search(term, max_results=max_per_query or None, inspect_zips=inspect_zips)
             all_results.extend(results)
             logger.info(f"  Found {len(results)} (total: {len(all_results)})")
+
+        # Retry versions for records saved this run after a failed detail fetch
+        backfilled = self.backfill_versions()
+        for meta in all_results:
+            if meta.source_id in backfilled:
+                meta.version = backfilled[meta.source_id]
         return all_results
 
     def _article_to_metadata(
@@ -277,6 +318,10 @@ class FigshareScraper:
         # DOI
         doi = detail.get("doi")
 
+        # get version
+        version = detail.get("version")
+        version = str(version) if version not in (None, "") else None
+
         # Publication year
         pub_date = detail.get("published_date", "")
         pub_year = pub_date[:4] if pub_date and len(pub_date) >= 4 else None
@@ -311,4 +356,5 @@ class FigshareScraper:
             related_identifiers=[],
             external_links=[],
             files=download_files,
+            version=version
         )

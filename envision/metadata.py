@@ -31,6 +31,7 @@ class DatasetMetadata:
     source_id: str
     doi: str | None = None
     url: str = ""
+    version: str | None = None
 
     # Text for classification
     title: str = ""
@@ -113,6 +114,8 @@ class DatasetMetadata:
         with open(path) as f:
             d = json.load(f)
         d["file_types"] = set(d.get("file_types", []))
+        if d.get("version") is not None:
+            d["version"] = str(d["version"])  # older records saved numbers
         return cls(**d)
 
     @staticmethod

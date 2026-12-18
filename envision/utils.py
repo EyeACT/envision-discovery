@@ -12,8 +12,11 @@ import struct
 import tarfile
 import time
 import zipfile
+import re 
+from urllib.parse import urlparse
 from datetime import datetime, timedelta
 from typing import Callable, Dict, List, Optional
+
 
 import requests
 
@@ -587,3 +590,59 @@ class PaginatedSearch:
                 or id(record)
             )
         return str(id(record))
+
+
+
+
+# ============================================================
+# Get Figshare version from the DOI or url
+# ============================================================
+
+
+FIGSHARE_DOI = r"^10\.6084/m9\.figshare\.\d+(?:\.v(\d+))?$"
+FALLBACK_DOI = r"\.v(\d+)$"
+
+def from_doi(doi, figshare=False):
+    """The version a DOI encodes, or None.
+
+    Figshare's own DOIs (10.6084/m9.figshare.N.vK) always count. The bare
+    ".vK" suffix is a Figshare convention for DOIs minted under a publisher's
+    prefix (e.g. 10.1364/BOE.7.001783.v007 on opticapublishing.figshare.com),
+    so it is used only when the caller knows the record is on Figshare:
+    other repositories' DOIs can end in ".v" plus digits without it being a
+    version.
+    """
+    if not doi:
+      return None
+    
+    normalized_doi = re.sub(
+        r"^https?://(?:dx\.)?doi\.org/", 
+        "", 
+        doi.strip(),
+        flags=re.IGNORECASE
+   )
+  
+    match = re.fullmatch(FIGSHARE_DOI, normalized_doi, flags=re.IGNORECASE)
+
+    if match:
+        return match.group(1)
+    
+    
+    if not figshare:
+        return None
+
+    fallback_match = re.search(
+        FALLBACK_DOI, 
+        normalized_doi,
+        flags=re.IGNORECASE
+        )
+
+    if fallback_match:
+        return fallback_match[1]
+  
+    return None
+
+
+
+
+
