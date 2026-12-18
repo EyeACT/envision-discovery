@@ -70,6 +70,30 @@ def _load_credentials() -> dict | None:
     return None
 
 
+def _version_details(view: dict) -> tuple[str | None, str | None, int | None]:
+    """Return (published, updated, version) from a /datasets/view/ response.
+
+    published is the creationDate of the first version, updated the
+    creationDate of the current one (same as lastUpdated), and version the
+    current version number. Any of them is None when Kaggle doesn't give it.
+    """
+    versions = [
+        v for v in (view.get("versions") or [])
+        if isinstance(v, dict) and v.get("creationDate")
+    ]
+    published = updated = None
+    if versions:
+        by_number = sorted(versions, key=lambda v: v.get("versionNumber") or 0)
+        published = by_number[0]["creationDate"]
+        updated = by_number[-1]["creationDate"]
+    updated = view.get("lastUpdated") or updated
+
+    version = view.get("currentVersionNumber")
+    if version is None and versions:
+        version = max((v.get("versionNumber") or 0) for v in versions) or None
+    return published, updated, version
+
+
 class KaggleScraper:
     """Scrape Kaggle for eye imaging datasets."""
 
@@ -220,20 +244,28 @@ class KaggleScraper:
             return None
         owner_slug, dataset_slug = parts
 
-        date = None
-
+        published, updated, version = None, None, None
         try:
-            # Get the creationDate for the latest version (which is what we are pulling) or lastUpdated if no versions (equivalent to versions[0]["creationDate"])
             resp = self._request("get", f"{API_BASE}/datasets/view/{owner_slug}/{dataset_slug}")
-            data = resp.json()
-            
-            # NOTE: We can get the creation date for the very first version if we want that. But for now grab latest version date since that is what we scrape (updates produce new version on Kaggle).
-            date = None
-            if "lastUpdated" in data:
-                date = data["lastUpdated"]
+            if resp is not None:
+                published, updated, version = _version_details(resp.json())
         except Exception as e:
-            logger.debug(f"Failed to get Kaggle dataset date details for {ref}: {e}")
+            logger.debug(f"Failed to get Kaggle dataset version details for {ref}: {e}")
+        if version is None:
+            # The search result carries the version too
+            version = dataset.get("currentVersionNumber")
+        if updated is None:
+            updated = dataset.get("lastUpdated")
+        if published is None:
+            published = updated
 
+        # Published first: add_dataset_records takes the first date as the
+        # date the dataset was made available
+        dates = []
+        if published:
+            dates.append({"dateValue": published, "dateType": "Issued"})
+        if updated and updated != published:
+            dates.append({"dateValue": updated, "dateType": "Updated"})
 
 
         # Kaggle's /datasets/view/ returns an empty files list; read the
@@ -338,8 +370,9 @@ class KaggleScraper:
             license=license_name,
             access_request=False,  # listed Kaggle datasets are publicly downloadable
             creators=creators,
-            publication_year=None,
-            dates=[{"dateValue": date, "dateType": "Created"}] if date else [],
+            publication_year=published[:4] if published else None,
+            version=str(version) if version not in (None, "") else None,
+            dates=dates,
             related_identifiers=[],
             external_links=[],
             files=download_files,
