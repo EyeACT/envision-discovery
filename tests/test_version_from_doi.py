@@ -56,3 +56,27 @@ def test_returns_provided_version_for_figshare_when_exists(version_from_record):
 
 
     assert version_from_record(record, record["doi"]) == "1"
+
+def test_ignores_version_suffix_on_non_figshare_doi(version_from_record):
+    record = {
+        "doi": "10.5061/dryad.abc123.v2",
+        "url": "https://datadryad.org/stash/dataset/doi:10.5061/dryad.abc123.v2",
+    }
+
+    assert version_from_record(record, record["doi"], "dryad") is None
+
+
+def test_uses_version_suffix_when_source_is_figshare(version_from_record):
+    record = {"doi": "10.1364/BOE.7.001783.v007", "url": "https://doi.org/10.1364/BOE.7.001783.v007"}
+
+    assert version_from_record(record, record["doi"], "figshare") == "007"
+
+
+def test_from_doi_suffix_needs_figshare():
+    from envision.utils import from_doi
+
+    assert from_doi("10.6084/m9.figshare.31385596.v3") == "3"
+    assert from_doi("https://doi.org/10.6084/m9.figshare.31385596.v3") == "3"
+    assert from_doi("10.5061/dryad.abc123.v2") is None
+    assert from_doi("10.1364/BOE.7.001783.v007") is None
+    assert from_doi("10.1364/BOE.7.001783.v007", figshare=True) == "007"
