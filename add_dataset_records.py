@@ -208,6 +208,7 @@ def _is_figshare(record, source=None):
     return False
 
 
+
 def _version_from_record(record, doi, source=None):
     """The dataset's version, or None when the source doesn't give one.
 
@@ -224,6 +225,24 @@ def _version_from_record(record, doi, source=None):
     version = version_fd
 
     return str(version) if version else None
+
+
+def _version_from_meta(meta, source=None):
+    """
+    The dataset's version, or None when the source does not provide one
+
+    Taken from metadata as some scrapers store version information there and not in the results. 
+    """
+
+    if source == "zenodo":
+        if "version" in meta:
+            version = meta.version
+        elif "relations" in meta and "version" in meta.relations:
+            version = meta.relations.version.index
+
+        return str(version) if version else None
+    else:
+        return None
 
 
 def _build_record_from_result(record, source):
@@ -305,6 +324,10 @@ def _build_record_from_result(record, source):
             metadata_created_raw = meta.get("created", "")
             metadata_modified_raw = meta.get("modified", "")
             metadata_registered_raw = meta.get("registered", "")
+
+
+            if version is None:
+                version = _version_from_meta(meta, source)
 
             publication_date = _extract_iso_date(
                 m.get("publication_date", "") or meta.get("publication_date", "")
