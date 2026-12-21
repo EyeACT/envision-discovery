@@ -234,6 +234,8 @@ def _version_from_meta(meta, source=None):
     Taken from metadata as some scrapers store version information there and not in the record. 
     """
 
+    version = None
+
     if source == "zenodo":
         if "version" in meta:
             version = meta.get("version")
@@ -245,6 +247,13 @@ def _version_from_meta(meta, source=None):
         if "version" in meta:
             version = meta.get("version")
         return str(version) if version else None
+    elif source == "dryad":
+        if "version" in meta:
+            version = meta.get("version")
+
+        return str(version) if version else None
+    else:
+        return version
 
 
 def _build_record_from_result(record, source):
