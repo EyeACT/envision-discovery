@@ -231,19 +231,19 @@ def _version_from_meta(meta, source=None):
     """
     The dataset's version, or None when the source does not provide one
 
-    Taken from metadata as some scrapers store version information there and not in the results. 
+    Taken from metadata as some scrapers store version information there and not in the record. 
     """
 
     if source == "zenodo":
         if "version" in meta:
-            version = meta.version
+            version = meta.get("version")
         elif "relations" in meta and "version" in meta.relations:
-            version = meta.relations.version.index
+            version = meta["relations"]["version"]["index"]
 
         return str(version) if version else None
     elif source == "kaggle":
         if "version" in meta:
-            version = meta.version
+            version = meta.get("version")
         return str(version) if version else None
 
 
