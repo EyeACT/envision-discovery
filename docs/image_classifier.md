@@ -33,8 +33,9 @@ No download and no token at run time.
 python3 -m envision --skip-scrape --image-classifier --nominate either
 ```
 
-In `automation.sh` set `ENVISION_IMAGE_CLASSIFIER=1` (and optionally
-`ENVISION_NOMINATE`).
+For `automation.sh` set `ENVISION_IMAGE_CLASSIFIER=1` (and optionally
+`ENVISION_NOMINATE`) in `.env` or the environment: the script exports `.env`
+before it starts.
 
 For each source the scanner reads `results/<source>_all_results.json` and keeps
 its own resumable output in `results/image_scan/<model sha>/<source>/`, so a new

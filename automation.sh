@@ -12,6 +12,19 @@
 set -e
 
 STEP="${1:-all}"
+
+# Run from the repo: cron starts the script in the home directory, where
+# git pull and the relative paths below would fail
+cd "$(dirname "$0")"
+
+# Export .env so the shell sees it too (e.g. ENVISION_IMAGE_CLASSIFIER below);
+# Python loads it again with load_dotenv, which keeps values already set
+if [ -f .env ]; then
+    set -a
+    . ./.env
+    set +a
+fi
+
 echo "=== ENVISION Pipeline (step: $STEP) ==="
 
 # ── Setup ────────────────────────────────────────────────────────────
