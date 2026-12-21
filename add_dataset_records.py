@@ -241,8 +241,10 @@ def _version_from_meta(meta, source=None):
             version = meta.relations.version.index
 
         return str(version) if version else None
-    else:
-        return None
+    elif source == "kaggle":
+        if "version" in meta:
+            version = meta.version
+        return str(version) if version else None
 
 
 def _build_record_from_result(record, source):
