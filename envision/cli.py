@@ -133,7 +133,7 @@ def _zenodo_version_from_meta(meta):
 
     Taken from metadata as some scrapers store version information there and not in the record. 
     """
-    if not meta:
+    if meta in (None, ""):
         return None
 
     version = meta.get("version")
@@ -273,7 +273,7 @@ def zenodo_record_to_metadata(raw: dict, default_id: str = ""):
     elif access_right in ("open", "embargoed", "closed"):
         access_request = False
 
-    version = _zenodo_version_from_meta(raw.get("metadata", {}))
+    version = _zenodo_version_from_meta(raw.get("metadata"))
 
     return DatasetMetadata(
         source="zenodo",
