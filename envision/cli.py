@@ -127,6 +127,23 @@ MEDICAL_EXTS = {
     ".vol",
 }
 
+def _zenodo_version_from_meta(meta):
+    """
+    The dataset's version, or None when the source does not provide one
+
+    Taken from metadata as some scrapers store version information there and not in the record. 
+    """
+    if not meta:
+        return None
+
+    version = meta.get("version")
+
+    if version == None:
+        relations = meta.get("relations") or {}
+        version = (relations.get("version") or {}).get("index")
+
+    return str(version) if version else None
+
 
 def zenodo_record_to_metadata(raw: dict, default_id: str = ""):
     """Convert one raw Zenodo API record (as saved by the scraper) to DatasetMetadata.
@@ -256,6 +273,8 @@ def zenodo_record_to_metadata(raw: dict, default_id: str = ""):
     elif access_right in ("open", "embargoed", "closed"):
         access_request = False
 
+    version = _zenodo_version_from_meta(raw.get("metadata", {}))
+
     return DatasetMetadata(
         source="zenodo",
         source_id=zenodo_id,
@@ -289,6 +308,7 @@ def zenodo_record_to_metadata(raw: dict, default_id: str = ""):
         related_identifiers=meta.get("related_identifiers", []) or [],
         external_links=external_links,
         files=download_files,
+        version=version
     )
 
 

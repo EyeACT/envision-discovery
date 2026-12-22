@@ -108,7 +108,6 @@ def _access_details(access):
         details["url"] = access["access_request_url"]
     return details
 
-
 API_KEY = os.getenv("EXTERNAL_API_KEY")
 SITES = {
     "staging": os.getenv("STAGING_API_BASE_URL", ""),
@@ -227,33 +226,10 @@ def _version_from_record(record, doi, source=None):
     return str(version) if version else None
 
 
-def _version_from_meta(meta, source=None):
-    """
-    The dataset's version, or None when the source does not provide one
+def _version_from_meta(meta):
+    version = meta.get("version", None)
 
-    Taken from metadata as some scrapers store version information there and not in the record. 
-    """
-
-    version = None
-
-    if source == "zenodo":
-        if "version" in meta:
-            version = meta.get("version")
-        elif "relations" in meta and "version" in meta["relations"]:
-            version = meta["relations"]["version"]["index"]
-
-        return str(version) if version else None
-    elif source == "kaggle":
-        if "version" in meta:
-            version = meta.get("version")
-        return str(version) if version else None
-    elif source == "dryad":
-        if "version" in meta:
-            version = meta.get("version")
-
-        return str(version) if version else None
-    else:
-        return version
+    return str(version) if version else None
 
 
 def _build_record_from_result(record, source):
@@ -338,7 +314,7 @@ def _build_record_from_result(record, source):
 
 
             if version is None:
-                version = _version_from_meta(meta, source)
+                version = _version_from_meta(meta)
 
             publication_date = _extract_iso_date(
                 m.get("publication_date", "") or meta.get("publication_date", "")
