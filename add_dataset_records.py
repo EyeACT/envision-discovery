@@ -227,7 +227,7 @@ def _version_from_record(record, doi, source=None):
 
 
 def _version_from_meta(meta):
-    version = meta.get("version", None)
+    version = meta.get("version")
 
     return str(version) if version else None
 
