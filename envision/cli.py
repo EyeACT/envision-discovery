@@ -142,7 +142,7 @@ def _zenodo_version_from_meta(meta):
         relations = meta.get("relations") or {}
         version = (relations.get("version") or {}).get("index")
 
-    return str(version) if version else None
+    return str(version) if version not in (None, "") else None
 
 
 def zenodo_record_to_metadata(raw: dict, default_id: str = ""):
