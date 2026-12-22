@@ -229,7 +229,7 @@ def _version_from_record(record, doi, source=None):
 def _version_from_meta(meta):
     version = meta.get("version")
 
-    return str(version) if version else None
+    return str(version) if version not in (None, "") else None
 
 
 def _build_record_from_result(record, source):
