@@ -239,7 +239,7 @@ def _version_from_meta(meta, source=None):
     if source == "zenodo":
         if "version" in meta:
             version = meta.get("version")
-        elif "relations" in meta and "version" in meta.relations:
+        elif "relations" in meta and "version" in meta["relations"]:
             version = meta["relations"]["version"]["index"]
 
         return str(version) if version else None
