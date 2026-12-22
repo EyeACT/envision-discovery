@@ -108,7 +108,6 @@ def _access_details(access):
         details["url"] = access["access_request_url"]
     return details
 
-
 API_KEY = os.getenv("EXTERNAL_API_KEY")
 SITES = {
     "staging": os.getenv("STAGING_API_BASE_URL", ""),
@@ -208,6 +207,7 @@ def _is_figshare(record, source=None):
     return False
 
 
+
 def _version_from_record(record, doi, source=None):
     """The dataset's version, or None when the source doesn't give one.
 
@@ -224,6 +224,12 @@ def _version_from_record(record, doi, source=None):
     version = version_fd
 
     return str(version) if version else None
+
+
+def _version_from_meta(meta):
+    version = meta.get("version")
+
+    return str(version) if version not in (None, "") else None
 
 
 def _build_record_from_result(record, source):
@@ -305,6 +311,10 @@ def _build_record_from_result(record, source):
             metadata_created_raw = meta.get("created", "")
             metadata_modified_raw = meta.get("modified", "")
             metadata_registered_raw = meta.get("registered", "")
+
+
+            if version is None:
+                version = _version_from_meta(meta)
 
             publication_date = _extract_iso_date(
                 m.get("publication_date", "") or meta.get("publication_date", "")
